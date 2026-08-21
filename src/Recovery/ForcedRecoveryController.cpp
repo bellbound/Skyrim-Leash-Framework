@@ -22,6 +22,7 @@ namespace LeashFramework::Recovery {
         constexpr float kPullAcceleration = 1800.0F;
         constexpr float kMaximumPhysicsStep = 0.05F;
         constexpr float kYankImpulseDuration = 0.4F;
+        constexpr float kYankGetUpDelay = 1.0F;
 
         struct RagdollSnapshot {
             RE::NiPointer<RE::bhkWorld> world;
@@ -192,6 +193,7 @@ namespace LeashFramework::Recovery {
 
     bool ForcedRecoveryController::Update(State& a_state, RE::Actor& a_actor, const RE::NiPoint3& a_collarAnchor, const RE::NiPoint3& a_anchor, const RE::NiPoint3& a_source, float a_maxLength, float a_deltaTime) {
         LF_PROFILE_SCOPE("Controller/ForcedRecovery");
+        a_state.yankDownTime = std::max(a_state.yankDownTime - a_deltaTime, 0.0F);
         const auto yankImpulseActive = a_state.yankImpulseTime > 0.0F;
         if (yankImpulseActive) {
             a_state.yankImpulseTime = std::max(a_state.yankImpulseTime - a_deltaTime, 0.0F);
@@ -369,6 +371,7 @@ namespace LeashFramework::Recovery {
         a_state.yankSpeed = a_speed;
         a_state.yankImpulseTime = kYankImpulseDuration;
         a_state.yankImpulseRadius = a_radius;
+        a_state.yankDownTime = kYankGetUpDelay;
     }
 
     bool ForcedRecoveryController::Release(State& a_state) {
@@ -451,7 +454,8 @@ namespace LeashFramework::Recovery {
                 a_state.getUpEndQueued = true;
                 a_state.actionRetryDelay = kGetUpRetryInterval;
             }
-        } else if (isRagdolled && a_state.actionRetryDelay <= 0.0F) {
+        } else if (isRagdolled && a_state.actionRetryDelay <= 0.0F && a_state.yankDownTime <= 0.0F) {
+            // A yanked actor is left on the floor a moment before being asked up.
             static_cast<void>(RequestGetUp(a_actor));
             a_state.actionRetryDelay = kGetUpRetryInterval;
         }
