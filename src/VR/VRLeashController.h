@@ -33,6 +33,14 @@ namespace LeashFramework::VR {
         // Impulse below which the yank is dropped instead of being delivered. A tug too
         // weak to move them should not floor them either.
         float yankMinimumImpulse{75.0F};
+        // A weaker pull that keeps feeding while the hand is still travelling after the
+        // hit, so a long sweep drags them along its path instead of one frame deciding
+        // the whole thing. Scaled against the same shaped speed as the hit.
+        bool yankSustain{true};
+        float yankSustainScale{0.22F};
+        // Hand speed the drag needs to stay alive. Lower than the bar to start a yank:
+        // easier to keep one going than to begin one.
+        float yankSustainSpeed{120.0F};
         // How closely the yank has to point away from the leashed actor, as a dot
         // product. 0.866 is 30 degrees.
         float yankAlignment{0.866F};
@@ -89,6 +97,8 @@ namespace LeashFramework::VR {
             std::size_t historyCount{};
             float yankTravel{};
             float yankFastTime{};
+            float yankSustainTime{};
+            float yankSustainElapsed{};
             float yankCooldown{};
             bool hasLastHolderAnchor{};
             bool holdingHolder{};
@@ -113,6 +123,8 @@ namespace LeashFramework::VR {
             // The hand motion bent towards the rope, and its speed in game units per second.
             RE::NiPoint3 direction;
             float speed{};
+            // Set on the drag frames that follow the hit, which must not re-knock them.
+            bool sustained{};
             float radius{};
             bool triggered{};
         };
@@ -120,6 +132,10 @@ namespace LeashFramework::VR {
         // Reports the frame on which the player yanked the leash hard enough to shove
         // the actor on the other end.
         [[nodiscard]] Yank UpdateYank(State& a_state, const Context& a_context);
+        // Shared by the hit and the drag frames: the same rope bend, alignment gate and
+        // closing speed, differing only in what the shaped speed is scaled by.
+        [[nodiscard]] Yank EvaluateYank(const Context& a_context, const RE::NiPoint3& a_handMotion, const RE::NiPoint3& a_handDirection, const RE::NiPoint3& a_previousAnchorWorld,
+            const RE::NiPoint3& a_previousCollarAnchor, float a_scale, bool a_log) const;
 
         // True when the leashed player is now steered by the movement cap, so the caller
         // must leave direct locomotion alone.

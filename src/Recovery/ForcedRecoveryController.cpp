@@ -23,6 +23,10 @@ namespace LeashFramework::Recovery {
         constexpr float kMaximumPhysicsStep = 0.05F;
         constexpr float kYankImpulseDuration = 0.4F;
         constexpr float kYankGetUpDelay = 1.0F;
+        // Refreshed every frame the drag is alive, so it lapses a frame or two after the
+        // hand stops rather than needing a duration of its own.
+        constexpr float kYankSustainStep = 0.05F;
+        constexpr float kYankSustainDownDelay = 0.5F;
 
         struct RagdollSnapshot {
             RE::NiPointer<RE::bhkWorld> world;
@@ -200,6 +204,15 @@ namespace LeashFramework::Recovery {
             PushRagdoll(a_actor, a_state.yankDirection, a_state.yankSpeed, a_deltaTime, a_collarAnchor, a_state.yankImpulseRadius);
         }
 
+        // Its own push along its own axis. Each drive only ever raises speed along the
+        // direction it is given, so the two compose instead of fighting: the drag adds
+        // wherever the hand has turned away from the original pull and lies dormant while
+        // the initial impulse is still carrying them that way.
+        if (a_state.sustainTime > 0.0F) {
+            a_state.sustainTime = std::max(a_state.sustainTime - a_deltaTime, 0.0F);
+            PushRagdoll(a_actor, a_state.sustainDirection, a_state.sustainSpeed, a_deltaTime, a_collarAnchor, a_state.sustainRadius);
+        }
+
         const auto distance = a_collarAnchor.GetDistance(a_anchor);
         const auto formID = a_actor.GetFormID();
         const auto enabled = IsEnabledFor(_settings, a_actor);
@@ -372,6 +385,19 @@ namespace LeashFramework::Recovery {
         a_state.yankImpulseTime = kYankImpulseDuration;
         a_state.yankImpulseRadius = a_radius;
         a_state.yankDownTime = kYankGetUpDelay;
+    }
+
+    void ForcedRecoveryController::SustainYank(State& a_state, const RE::NiPoint3& a_direction, float a_speed, float a_radius) {
+        if (!a_state.active) {
+            return;
+        }
+        a_state.sustainDirection = a_direction;
+        a_state.sustainSpeed = a_speed;
+        a_state.sustainRadius = a_radius;
+        a_state.sustainTime = kYankSustainStep;
+        // Held down while they are being dragged, but only briefly past the last frame of
+        // it, so a long drag does not stack onto the delay the hit already bought.
+        a_state.yankDownTime = std::max(a_state.yankDownTime, kYankSustainDownDelay);
     }
 
     bool ForcedRecoveryController::Release(State& a_state) {

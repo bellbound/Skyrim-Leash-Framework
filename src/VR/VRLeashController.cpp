@@ -17,6 +17,9 @@ namespace LeashFramework::VR {
         constexpr float kYankCooldown = 0.4F;
         constexpr float kDirectionEpsilon = 0.001F;
         constexpr float kAccelerationWindow = 0.033F;
+        // Never longer than the cooldown, so a drag cannot outlive the window that
+        // stops it being read as a new yank.
+        constexpr float kYankSustainDuration = kYankCooldown;
         constexpr float kMaximumYankSpeed = 2500.0F;
 
         // Bones the player's hands drive, through the VR skeleton or a held node.
@@ -126,6 +129,8 @@ namespace LeashFramework::VR {
         a_settings.yankMinimumTravel = std::isfinite(a_settings.yankMinimumTravel) ? std::max(a_settings.yankMinimumTravel, 0.0F) : defaults.yankMinimumTravel;
         a_settings.yankMaximumAcceleration = std::isfinite(a_settings.yankMaximumAcceleration) ? std::max(a_settings.yankMaximumAcceleration, 0.0F) : defaults.yankMaximumAcceleration;
         a_settings.yankMinimumImpulse = std::isfinite(a_settings.yankMinimumImpulse) ? std::max(a_settings.yankMinimumImpulse, 0.0F) : defaults.yankMinimumImpulse;
+        a_settings.yankSustainScale = std::isfinite(a_settings.yankSustainScale) ? std::max(a_settings.yankSustainScale, 0.0F) : defaults.yankSustainScale;
+        a_settings.yankSustainSpeed = std::isfinite(a_settings.yankSustainSpeed) ? std::max(a_settings.yankSustainSpeed, 0.0F) : defaults.yankSustainSpeed;
         a_settings.yankDownLift = std::isfinite(a_settings.yankDownLift) ? std::max(a_settings.yankDownLift, 0.0F) : defaults.yankDownLift;
         a_settings.yankGetUpBoost = std::isfinite(a_settings.yankGetUpBoost) ? std::max(a_settings.yankGetUpBoost, 0.0F) : defaults.yankGetUpBoost;
         a_settings.yankAlignment = std::isfinite(a_settings.yankAlignment) ? std::clamp(a_settings.yankAlignment, 0.0F, 1.0F) : defaults.yankAlignment;
@@ -178,9 +183,37 @@ namespace LeashFramework::VR {
         // the frames that were too slow to count towards one.
         PushSpeedSample(a_state, speed, a_context.deltaTime);
 
+        // The hit has landed and the hand is still going, so keep feeding it rather than
+        // letting one frame decide the whole pull. Sits inside the cooldown, which is what
+        // keeps the drag from reading as a fresh yank.
+        if (a_state.yankSustainTime > 0.0F) {
+            a_state.yankTravel = 0.0F;
+            a_state.yankFastTime = 0.0F;
+            a_state.yankSustainTime = std::max(a_state.yankSustainTime - a_context.deltaTime, 0.0F);
+            Yank drag{};
+            if (speed >= _settings.yankSustainSpeed) {
+                a_state.yankSustainElapsed += a_context.deltaTime;
+                drag = EvaluateYank(a_context, handMotion, handDirection, previousAnchorWorld, previousCollarAnchor, _settings.yankSustainScale, false);
+            } else {
+                // The hand stopped, so the pull is over whatever is left of the window.
+                a_state.yankSustainTime = 0.0F;
+            }
+            if (a_state.yankSustainTime <= 0.0F) {
+                if (a_state.yankSustainElapsed > 0.0F) {
+                    SKSE::log::info("Yank drag on {:08X} fed for {:.0f}ms", a_context.leashed->GetFormID(), a_state.yankSustainElapsed * 1000.0F);
+                }
+                a_state.yankSustainElapsed = 0.0F;
+            }
+            if (drag.triggered && drag.speed > 0.0F) {
+                drag.sustained = true;
+                return drag;
+            }
+            return {};
+        }
         if (a_state.yankCooldown > 0.0F) {
             a_state.yankTravel = 0.0F;
             a_state.yankFastTime = 0.0F;
+            a_state.yankSustainElapsed = 0.0F;
             return {};
         }
         if (speed < _settings.yankSpeed) {
@@ -209,10 +242,34 @@ namespace LeashFramework::VR {
             return {};
         }
 
+        const auto yank = EvaluateYank(a_context, handMotion, handDirection, previousAnchorWorld, previousCollarAnchor, _settings.yankImpulseScale, true);
+        if (!yank.triggered) {
+            return {};
+        }
+
+        // Too soft to be worth a ragdoll. Left uncommitted rather than reset, so a tug
+        // still building has the next frame to earn it.
+        if (yank.speed < _settings.yankMinimumImpulse) {
+            return {};
+        }
+
+        SKSE::log::info("Yank run-up for {:08X}: speed {:.0f} u/s over {:.0f}ms and {:.1f} units, accel {:.0f} u/s2", a_context.leashed->GetFormID(), speed,
+            a_state.yankFastTime * 1000.0F, a_state.yankTravel, AccelerationOver(a_state, kAccelerationWindow));
+
+        a_state.yankTravel = 0.0F;
+        a_state.yankFastTime = 0.0F;
+        a_state.yankCooldown = kYankCooldown;
+        a_state.yankSustainTime = _settings.yankSustain ? kYankSustainDuration : 0.0F;
+        a_state.yankSustainElapsed = 0.0F;
+        return yank;
+    }
+
+    VRLeashController::Yank VRLeashController::EvaluateYank(const Context& a_context, const RE::NiPoint3& a_handMotion, const RE::NiPoint3& a_handDirection,
+        const RE::NiPoint3& a_previousAnchorWorld, const RE::NiPoint3& a_previousCollarAnchor, float a_scale, bool a_log) const {
         const auto rope = a_context.holderAnchor - a_context.collarAnchor;
 
         auto alignmentRope = rope;
-        auto alignmentMotion = handDirection;
+        auto alignmentMotion = a_handDirection;
         if (a_context.leashedDown) {
             // The rope to a collar on the floor runs mostly vertical, so aligning against
             // it would ask for a yank straight up. Judge the pull along the ground, which
@@ -230,10 +287,10 @@ namespace LeashFramework::VR {
         // The gesture is what gets detected, but what lands is the hand travelling
         // through the world, so running the yank in puts the legs behind it in both
         // direction and speed.
-        const auto worldMotion = a_context.holderAnchor - previousAnchorWorld;
+        const auto worldMotion = a_context.holderAnchor - a_previousAnchorWorld;
         auto worldDirection = worldMotion;
         if (worldDirection.Unitize() <= kDirectionEpsilon) {
-            worldDirection = handDirection;
+            worldDirection = a_handDirection;
         }
 
         // A rope only pulls along itself, so part of the motion arrives as a tug towards
@@ -252,10 +309,10 @@ namespace LeashFramework::VR {
         // run-in adds more than a mistimed step back takes away, with no cliff between
         // them. The actor own travel is deducted under weight: one already moving the way
         // the yank points has less to be given, but the player still counts for more.
-        const auto bodyMotion = worldMotion - handMotion;
-        const auto handSpeed = handMotion.Dot(impulseDirection) / a_context.deltaTime;
+        const auto bodyMotion = worldMotion - a_handMotion;
+        const auto handSpeed = a_handMotion.Dot(impulseDirection) / a_context.deltaTime;
         const auto bodySpeed = bodyMotion.Dot(impulseDirection) / a_context.deltaTime;
-        const auto collarSpeed = (a_context.collarAnchor - previousCollarAnchor).Dot(impulseDirection) / a_context.deltaTime;
+        const auto collarSpeed = (a_context.collarAnchor - a_previousCollarAnchor).Dot(impulseDirection) / a_context.deltaTime;
         const auto bodyContribution = bodySpeed >= 0.0F ? bodySpeed : bodySpeed * _settings.yankOpposingWeight;
         const auto closingSpeed = std::max(handSpeed + bodyContribution - collarSpeed * _settings.yankLeashedWeight, 0.0F);
 
@@ -264,7 +321,7 @@ namespace LeashFramework::VR {
         // together.
         const auto shapedSpeed = closingSpeed > 0.0F ? std::min(_settings.yankSpeedPivot * std::pow(closingSpeed / _settings.yankSpeedPivot, _settings.yankSpeedCurve), kMaximumYankSpeed) : 0.0F;
         auto finalDirection = impulseDirection;
-        auto finalSpeed = shapedSpeed * _settings.yankImpulseScale;
+        auto finalSpeed = shapedSpeed * a_scale;
 
         // Off the floor they need lifting, not scraping. The upward part alone is scaled
         // and the vector is then folded back into the speed, so the lift is real force
@@ -278,21 +335,10 @@ namespace LeashFramework::VR {
         if (a_context.leashedGettingUp) {
             finalSpeed *= _settings.yankGetUpBoost;
         }
-
-        // Too soft to be worth a ragdoll. Left uncommitted rather than reset, so a tug
-        // still building has the next frame to earn it.
-        if (finalSpeed < _settings.yankMinimumImpulse) {
-            return {};
-        }
-
-        SKSE::log::info("Yank run-up for {:08X}: speed {:.0f} u/s over {:.0f}ms and {:.1f} units, accel {:.0f} u/s2", a_context.leashed->GetFormID(), speed,
-            a_state.yankFastTime * 1000.0F, a_state.yankTravel, AccelerationOver(a_state, kAccelerationWindow));
-
-        a_state.yankTravel = 0.0F;
-        a_state.yankFastTime = 0.0F;
-        a_state.yankCooldown = kYankCooldown;
-        SKSE::log::info("Leash yanked against {:08X}{}: hand {:.0f}, legs {:.0f}, theirs {:.0f}, closing {:.0f}, shaped {:.0f}, impulse {:.0f} units/s", a_context.leashed->GetFormID(),
+        if (a_log) {
+            SKSE::log::info("Leash yanked against {:08X}{}: hand {:.0f}, legs {:.0f}, theirs {:.0f}, closing {:.0f}, shaped {:.0f}, impulse {:.0f} units/s", a_context.leashed->GetFormID(),
             a_context.leashedGettingUp ? " (getting up)" : (a_context.leashedDown ? " (already down)" : ""), handSpeed, bodySpeed, collarSpeed, closingSpeed, shapedSpeed, finalSpeed);
+        }
         return {.direction = finalDirection, .speed = finalSpeed, .radius = _settings.yankImpulseRadius, .triggered = true};
     }
 

@@ -44,12 +44,19 @@ namespace LeashFramework::Recovery {
             float yankSpeed{};
             float yankImpulseTime{};
             float yankImpulseRadius{};
+            // A second channel, refreshed while the hand keeps travelling after the hit.
+            // Kept apart from the one above so the drag never overwrites the initial pull.
+            RE::NiPoint3 sustainDirection;
+            float sustainSpeed{};
+            float sustainRadius{};
+            float sustainTime{};
             // Holds off our own get-up request so a yanked actor stays down a moment.
             float yankDownTime{};
         };
 
         [[nodiscard]] bool Update(State& a_state, RE::Actor& a_actor, const RE::NiPoint3& a_collarAnchor, const RE::NiPoint3& a_anchor, const RE::NiPoint3& a_source, float a_maxLength, float a_deltaTime);
         void RequestYank(State& a_state, RE::Actor& a_actor, const RE::NiPoint3& a_direction, float a_speed, float a_radius);
+        void SustainYank(State& a_state, const RE::NiPoint3& a_direction, float a_speed, float a_radius);
         bool Release(State& a_state);
         void BeginRecovery(State& a_state);
         void BeginCooldown(State& a_state);

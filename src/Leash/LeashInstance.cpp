@@ -197,7 +197,13 @@ namespace LeashFramework {
         // leave a stale hand position to read a phantom yank out of.
         const auto yank = _vrController.UpdateYank(_vrState, vrContext);
         if (a_allowForcedRecovery && yank.triggered) {
-            _recoveryController.RequestYank(_recoveryState, *leashed, yank.direction, yank.speed, yank.radius);
+            // A drag frame only feeds the pull that is already running. Routing it through
+            // RequestYank would re-knock them and push the get-up back every frame.
+            if (yank.sustained) {
+                _recoveryController.SustainYank(_recoveryState, yank.direction, yank.speed, yank.radius);
+            } else {
+                _recoveryController.RequestYank(_recoveryState, *leashed, yank.direction, yank.speed, yank.radius);
+            }
         }
 
         const auto forcedRecoveryActive = a_allowForcedRecovery && _recoveryController.Update(_recoveryState, *leashed, collarAnchor, leasherAnchor, pullGoal, _definition.maxLength, a_deltaTime);
