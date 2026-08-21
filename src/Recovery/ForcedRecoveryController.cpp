@@ -86,10 +86,11 @@ namespace LeashFramework::Recovery {
         // Accelerates the ragdoll towards a_speed along a_direction, both in game units.
         // Bodies already moving that fast are left alone.
         //
-        // A_radius of zero reaches every body equally, which is a whole-actor shove: right
-        // for dragging a body along the ground behind you, wrong for a yank, where it just
-        // slides. A positive radius falls the shove off with distance from a_point, so the
-        // bodies at the collar take it and the rest follow on their constraints.
+        // A_radius of zero reaches every body equally with a linear impulse, which is a
+        // whole-actor shove: right for dragging a body along the ground behind you, wrong
+        // for a yank, where it just slides. A positive radius instead lands a point impulse
+        // at a_point, falling off with distance from it, so the collar takes the tug and
+        // turns with it and the rest follows on its constraints.
         void PushRagdoll(RE::Actor& a_actor, RE::NiPoint3 a_direction, float a_speed, float a_deltaTime, const RE::NiPoint3& a_point = {}, float a_radius = 0.0F) {
             if (a_direction.Unitize() <= 0.001F || !std::isfinite(a_speed) || a_speed <= 0.0F) {
                 return;
@@ -138,7 +139,12 @@ namespace LeashFramework::Recovery {
                 if (velocityChange <= 0.0F) {
                     continue;
                 }
-                body->ApplyLinearImpulse(RE::hkVector4{direction.x * velocityChange * mass, direction.y * velocityChange * mass, direction.z * velocityChange * mass, 0.0F});
+                const RE::hkVector4 impulse{direction.x * velocityChange * mass, direction.y * velocityChange * mass, direction.z * velocityChange * mass, 0.0F};
+                if (radiusSquared > 0.0F) {
+                    body->motion.ApplyPointImpulse(impulse, havokPoint);
+                } else {
+                    body->ApplyLinearImpulse(impulse);
+                }
             }
         }
 
