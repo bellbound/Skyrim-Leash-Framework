@@ -95,6 +95,7 @@ namespace LeashFramework::VR {
         a_settings.yankAlignment = std::isfinite(a_settings.yankAlignment) ? std::clamp(a_settings.yankAlignment, 0.0F, 1.0F) : defaults.yankAlignment;
         a_settings.yankMinimumTension = std::isfinite(a_settings.yankMinimumTension) ? std::clamp(a_settings.yankMinimumTension, 0.0F, 1.0F) : defaults.yankMinimumTension;
         a_settings.yankImpulseScale = std::isfinite(a_settings.yankImpulseScale) ? std::max(a_settings.yankImpulseScale, 0.0F) : defaults.yankImpulseScale;
+        a_settings.yankRopeBias = std::isfinite(a_settings.yankRopeBias) ? std::clamp(a_settings.yankRopeBias, 0.0F, 1.0F) : defaults.yankRopeBias;
         a_settings.movementHand = std::clamp(a_settings.movementHand, 0, 2);
         _settings = a_settings;
     }
@@ -123,38 +124,52 @@ namespace LeashFramework::VR {
             return {};
         }
 
-        auto direction = holderAnchor - previousAnchor;
-        const auto speed = direction.Unitize() / a_context.deltaTime;
+        auto handDirection = holderAnchor - previousAnchor;
+        const auto speed = handDirection.Unitize() / a_context.deltaTime;
         if (speed < _settings.yankSpeed) {
             return {};
         }
 
-        auto away = a_context.holderAnchor - a_context.collarAnchor;
-        auto alignmentMotion = direction;
+        const auto rope = a_context.holderAnchor - a_context.collarAnchor;
+        const auto ropeLength = rope.Length();
+
+        auto alignmentRope = rope;
+        auto alignmentMotion = handDirection;
         if (a_context.leashedDown) {
             // An actor already on the floor is a different problem. The rope to their
             // collar runs mostly vertical and carries no tension, so neither gate
             // describes a drag: judge the pull along the ground and let it land however
             // slack the leash is.
-            away.z = 0.0F;
+            alignmentRope.z = 0.0F;
             alignmentMotion.z = 0.0F;
             alignmentMotion.Unitize();
         } else {
             const auto tensionRange = std::max(a_context.maxLength - a_context.minLength, 1.0F);
-            const auto tension = std::clamp((away.Length() - a_context.minLength) / tensionRange, 0.0F, 1.0F);
+            const auto tension = std::clamp((ropeLength - a_context.minLength) / tensionRange, 0.0F, 1.0F);
             if (tension < _settings.yankMinimumTension) {
                 return {};
             }
         }
 
         // Directly under the hand there is no direction to align against, so anything counts.
-        if (away.Unitize() > kDirectionEpsilon && alignmentMotion.Dot(away) < _settings.yankAlignment) {
+        if (alignmentRope.Unitize() > kDirectionEpsilon && alignmentMotion.Dot(alignmentRope) < _settings.yankAlignment) {
             return {};
+        }
+
+        // A rope only pulls along itself, so part of the motion arrives as a tug towards
+        // the player whichever way the hand went. Without this, yanking straight up over
+        // a floored actor lifts them and drags them nowhere.
+        auto impulseDirection = handDirection;
+        if (auto ropeDirection = rope; ropeDirection.Unitize() > kDirectionEpsilon) {
+            impulseDirection = handDirection * (1.0F - _settings.yankRopeBias) + ropeDirection * _settings.yankRopeBias;
+            if (impulseDirection.Unitize() <= kDirectionEpsilon) {
+                impulseDirection = ropeDirection;
+            }
         }
 
         a_state.yankCooldown = kYankCooldown;
         SKSE::log::info("Leash yanked at {:.0f} units/s against {:08X}{}", speed, a_context.leashed->GetFormID(), a_context.leashedDown ? " (already down)" : "");
-        return {.direction = direction, .speed = speed * _settings.yankImpulseScale, .triggered = true};
+        return {.direction = impulseDirection, .speed = speed * _settings.yankImpulseScale, .holdLength = std::max(ropeLength, a_context.minLength), .triggered = true};
     }
 
     bool VRLeashController::UpdateLeashedPlayer(State& a_state, const Context& a_context) {

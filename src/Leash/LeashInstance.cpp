@@ -195,7 +195,7 @@ namespace LeashFramework {
         // leave a stale hand position to read a phantom yank out of.
         const auto yank = _vrController.UpdateYank(_vrState, vrContext);
         if (a_allowForcedRecovery && yank.triggered) {
-            _recoveryController.RequestYank(_recoveryState, *leashed, yank.direction, yank.speed);
+            _recoveryController.RequestYank(_recoveryState, *leashed, yank.direction, yank.speed, yank.holdLength);
         }
 
         const auto forcedRecoveryActive = a_allowForcedRecovery && _recoveryController.Update(_recoveryState, *leashed, collarAnchor, leasherAnchor, pullGoal, _definition.maxLength, a_deltaTime);

@@ -23,6 +23,9 @@ namespace LeashFramework::VR {
         float yankMinimumTension{0.1F};
         // Multiplies the hand speed that the yank hands to the ragdoll.
         float yankImpulseScale{0.33F};
+        // How much of the yank is redirected along the rope rather than following the
+        // hand. A taut rope can only pull along itself; one is fully physical.
+        float yankRopeBias{0.5F};
         // 0 auto (the off hand), 1 left, 2 right.
         std::int32_t movementHand{};
     };
@@ -55,9 +58,11 @@ namespace LeashFramework::VR {
         void SetSettings(VRLeashSettings a_settings) noexcept;
 
         struct Yank {
-            // Where the hand actually moved, and how fast, in game units per second.
+            // The hand motion bent towards the rope, and its speed in game units per second.
             RE::NiPoint3 direction;
             float speed{};
+            // The rope length at the moment of the yank, held while the actor is down.
+            float holdLength{};
             bool triggered{};
         };
 
