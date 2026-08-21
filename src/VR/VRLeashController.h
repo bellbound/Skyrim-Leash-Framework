@@ -18,6 +18,10 @@ namespace LeashFramework::VR {
         // With alignment, the only thing deciding whether one triggers - and so whether
         // the actor goes down at all, however little force the yank turns out to carry.
         float yankSpeed{180.0F};
+        // Distance the hand has to cover while above that speed, in game units, before a
+        // yank counts. A single spiking frame carries only a couple of units, so this is
+        // what separates a gesture from a glitch.
+        float yankMinimumTravel{15.0F};
         // How closely the yank has to point away from the leashed actor, as a dot
         // product. 0.866 is 30 degrees.
         float yankAlignment{0.866F};
@@ -42,6 +46,11 @@ namespace LeashFramework::VR {
         // shoves every ragdoll body alike, which slides the whole actor; a small radius
         // tugs the collar and lets the rest follow on its constraints.
         float yankImpulseRadius{30.0F};
+        // Extra lift on a yank against an actor already down, applied to the upward part
+        // of the impulse alone so they come up off the floor rather than scraping along it.
+        float yankDownLift{1.15F};
+        // Extra force on the whole impulse when they are getting up, on top of the lift.
+        float yankGetUpBoost{1.10F};
         // 0 auto (the off hand), 1 left, 2 right.
         std::int32_t movementHand{};
     };
@@ -57,6 +66,7 @@ namespace LeashFramework::VR {
             RE::NiPoint3 lastHolderAnchor;
             RE::NiPoint3 lastHolderAnchorWorld;
             RE::NiPoint3 lastCollarAnchor;
+            float yankTravel{};
             float yankCooldown{};
             bool hasLastHolderAnchor{};
             bool holdingHolder{};
@@ -71,6 +81,7 @@ namespace LeashFramework::VR {
             float deltaTime{};
             bool holderHandAnchor{};
             bool leashedDown{};
+            bool leashedGettingUp{};
         };
 
         [[nodiscard]] VRLeashSettings GetSettings() const noexcept { return _settings; }

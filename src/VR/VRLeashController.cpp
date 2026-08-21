@@ -93,6 +93,9 @@ namespace LeashFramework::VR {
         const VRLeashSettings defaults;
         a_settings.softZone = std::isfinite(a_settings.softZone) ? std::max(a_settings.softZone, 1.0F) : defaults.softZone;
         a_settings.yankSpeed = std::isfinite(a_settings.yankSpeed) ? std::max(a_settings.yankSpeed, 1.0F) : defaults.yankSpeed;
+        a_settings.yankMinimumTravel = std::isfinite(a_settings.yankMinimumTravel) ? std::max(a_settings.yankMinimumTravel, 0.0F) : defaults.yankMinimumTravel;
+        a_settings.yankDownLift = std::isfinite(a_settings.yankDownLift) ? std::max(a_settings.yankDownLift, 0.0F) : defaults.yankDownLift;
+        a_settings.yankGetUpBoost = std::isfinite(a_settings.yankGetUpBoost) ? std::max(a_settings.yankGetUpBoost, 0.0F) : defaults.yankGetUpBoost;
         a_settings.yankAlignment = std::isfinite(a_settings.yankAlignment) ? std::clamp(a_settings.yankAlignment, 0.0F, 1.0F) : defaults.yankAlignment;
         a_settings.yankImpulseScale = std::isfinite(a_settings.yankImpulseScale) ? std::max(a_settings.yankImpulseScale, 0.0F) : defaults.yankImpulseScale;
         a_settings.yankSpeedPivot = std::isfinite(a_settings.yankSpeedPivot) ? std::max(a_settings.yankSpeedPivot, 1.0F) : defaults.yankSpeedPivot;
@@ -130,13 +133,23 @@ namespace LeashFramework::VR {
         a_state.lastCollarAnchor = a_context.collarAnchor;
         a_state.hasLastHolderAnchor = true;
         if (!hadPrevious || a_state.yankCooldown > 0.0F) {
+            a_state.yankTravel = 0.0F;
             return {};
         }
 
         const auto handMotion = holderAnchor - previousAnchor;
         auto handDirection = handMotion;
-        const auto speed = handDirection.Unitize() / a_context.deltaTime;
+        const auto travelled = handDirection.Unitize();
+        const auto speed = travelled / a_context.deltaTime;
         if (speed < _settings.yankSpeed) {
+            a_state.yankTravel = 0.0F;
+            return {};
+        }
+
+        // Distance covered while the hand has stayed fast, so a lone spiking frame - a
+        // tracking glitch, a snapped-back controller - cannot pass for a yank on its own.
+        a_state.yankTravel += travelled;
+        if (a_state.yankTravel < _settings.yankMinimumTravel) {
             return {};
         }
 
@@ -194,12 +207,27 @@ namespace LeashFramework::VR {
         // than its speed and a hard one is harder. A flat scale could only move both ends
         // together.
         const auto shapedSpeed = closingSpeed > 0.0F ? std::min(_settings.yankSpeedPivot * std::pow(closingSpeed / _settings.yankSpeedPivot, _settings.yankSpeedCurve), kMaximumYankSpeed) : 0.0F;
-        const auto impulseSpeed = shapedSpeed * _settings.yankImpulseScale;
+        auto finalDirection = impulseDirection;
+        auto finalSpeed = shapedSpeed * _settings.yankImpulseScale;
 
+        // Off the floor they need lifting, not scraping. The upward part alone is scaled
+        // and the vector is then folded back into the speed, so the lift is real force
+        // rather than a tilt that borrows from the horizontal. Nothing to boost if the
+        // yank already points down.
+        if (a_context.leashedDown && finalDirection.z > 0.0F) {
+            finalDirection.z *= _settings.yankDownLift;
+            finalSpeed *= finalDirection.Unitize();
+        }
+        // Halfway up they have their own momentum to overcome, so the whole vector gains.
+        if (a_context.leashedGettingUp) {
+            finalSpeed *= _settings.yankGetUpBoost;
+        }
+
+        a_state.yankTravel = 0.0F;
         a_state.yankCooldown = kYankCooldown;
-        SKSE::log::info("Leash yanked against {:08X}{}: hand {:.0f}, legs {:.0f}, theirs {:.0f}, closing {:.0f}, shaped {:.0f} units/s", a_context.leashed->GetFormID(),
-            a_context.leashedDown ? " (already down)" : "", handSpeed, bodySpeed, collarSpeed, closingSpeed, shapedSpeed);
-        return {.direction = impulseDirection, .speed = impulseSpeed, .radius = _settings.yankImpulseRadius, .triggered = true};
+        SKSE::log::info("Leash yanked against {:08X}{}: hand {:.0f}, legs {:.0f}, theirs {:.0f}, closing {:.0f}, shaped {:.0f}, impulse {:.0f} units/s", a_context.leashed->GetFormID(),
+            a_context.leashedGettingUp ? " (getting up)" : (a_context.leashedDown ? " (already down)" : ""), handSpeed, bodySpeed, collarSpeed, closingSpeed, shapedSpeed, finalSpeed);
+        return {.direction = finalDirection, .speed = finalSpeed, .radius = _settings.yankImpulseRadius, .triggered = true};
     }
 
     bool VRLeashController::UpdateLeashedPlayer(State& a_state, const Context& a_context) {

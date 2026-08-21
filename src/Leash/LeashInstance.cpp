@@ -182,14 +182,17 @@ namespace LeashFramework {
             _recoveryController.Release(_recoveryState);
         }
 
+        const auto vrActive = VR::MovementClamp::IsVR();
+        const auto leashedKnockState = vrActive ? leashed->AsActorState()->GetKnockState() : RE::KNOCK_STATE_ENUM::kNormal;
         const VR::VRLeashController::Context vrContext{.leashed = leashed.get(),
             .holder = holder.get(),
             .collarAnchor = collarAnchor,
             .holderAnchor = leasherAnchor,
             .maxLength = _definition.maxLength,
             .deltaTime = a_deltaTime,
-            .holderHandAnchor = VR::MovementClamp::IsVR() && !holderOwnsMesh && VR::IsHandHeldAnchor(_definition.anchor),
-            .leashedDown = VR::MovementClamp::IsVR() && (leashed->IsInRagdollState() || leashed->AsActorState()->GetKnockState() != RE::KNOCK_STATE_ENUM::kNormal)};
+            .holderHandAnchor = vrActive && !holderOwnsMesh && VR::IsHandHeldAnchor(_definition.anchor),
+            .leashedDown = vrActive && (leashed->IsInRagdollState() || leashedKnockState != RE::KNOCK_STATE_ENUM::kNormal),
+            .leashedGettingUp = vrActive && leashedKnockState == RE::KNOCK_STATE_ENUM::kGetUp};
         // Always sampled, so a frame the recovery is not allowed to act on does not
         // leave a stale hand position to read a phantom yank out of.
         const auto yank = _vrController.UpdateYank(_vrState, vrContext);
