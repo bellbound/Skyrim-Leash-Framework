@@ -16,10 +16,13 @@ namespace LeashFramework::VR {
         float softZone{100.0F};
         // Hand speed relative to the body, in units per second, that counts as a yank.
         float yankSpeed{180.0F};
-        // How closely the yank has to point away from the leashed actor, as a dot product.
-        float yankAlignment{0.6F};
+        // How closely the yank has to point away from the leashed actor, as a dot
+        // product. 0.866 is 30 degrees.
+        float yankAlignment{0.866F};
         // Rope tension, from minimum to maximum length, below which a yank does nothing.
-        float yankMinimumTension{0.25F};
+        float yankMinimumTension{0.1F};
+        // Multiplies the hand speed that the yank hands to the ragdoll.
+        float yankImpulseScale{1.0F};
         // 0 auto (the off hand), 1 left, 2 right.
         std::int32_t movementHand{};
     };
@@ -50,9 +53,16 @@ namespace LeashFramework::VR {
         [[nodiscard]] VRLeashSettings GetSettings() const noexcept { return _settings; }
         void SetSettings(VRLeashSettings a_settings) noexcept;
 
-        // True once this frame the player yanked the leash hard enough to floor the
-        // actor on the other end.
-        [[nodiscard]] bool UpdateYank(State& a_state, const Context& a_context);
+        struct Yank {
+            // Where the hand actually moved, and how fast, in game units per second.
+            RE::NiPoint3 direction;
+            float speed{};
+            bool triggered{};
+        };
+
+        // Reports the frame on which the player yanked the leash hard enough to shove
+        // the actor on the other end.
+        [[nodiscard]] Yank UpdateYank(State& a_state, const Context& a_context);
 
         // True when the leashed player is now steered by the movement cap, so the caller
         // must leave direct locomotion alone.

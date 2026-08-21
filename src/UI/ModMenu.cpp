@@ -19,7 +19,6 @@
 #include "../Leash/LeashTeleportController.h"
 #include "../PCH.h"
 #include "../Recovery/ForcedRecoveryController.h"
-#include "../VR/MovementClamp.h"
 #include "../VR/VRLeashController.h"
 #include "DebugOverlay.h"
 
@@ -93,7 +92,6 @@ namespace LeashFramework::UI::ModMenu {
         constexpr std::array kDebugAnchorLabels{"Right hand", "Left hand", "Actor bone", "World position"};
         constexpr std::array kMeshOwnerLabels{"Leashed actor", "Leasher"};
         constexpr std::array kClosedHandLabels{"None", "Right", "Left"};
-        constexpr std::array kVRMovementHandLabels{"Automatic", "Left", "Right"};
 
         std::vector<ActorOption> actorOptions;
         std::uint32_t selectedHolder{};
@@ -808,58 +806,6 @@ namespace LeashFramework::UI::ModMenu {
             ImGuiMCP::EndTabBar();
         }
 
-        // VR only: flat Skyrim never reaches any of this, so the section stays hidden there.
-        void RenderVRSettings() {
-            if (!VR::MovementClamp::IsVR() || !ImGuiMCP::CollapsingHeader("VR")) {
-                return;
-            }
-
-            auto& manager = LeashManager::GetSingleton();
-            auto vr = manager.GetVRSettings();
-            ImGuiMCP::Checkbox("Cap leashed player movement", &vr.clampMovement);
-            if (ImGuiMCP::IsItemHovered()) {
-                ImGuiMCP::SetTooltip("Caps the movement thumbstick as a leashed player runs out of leash, instead of dragging them with direct locomotion. Needs SkyrimVRTools.");
-            }
-            ImGuiMCP::SetNextItemWidth(ImGuiMCP::CalcItemWidth() * 0.4F);
-            ImGuiMCP::InputFloat("Cap distance", &vr.softZone, 10.0F, 50.0F, "%.0f");
-            if (ImGuiMCP::IsItemHovered()) {
-                ImGuiMCP::SetTooltip("How far before maximum length the cap starts. Only movement away from the leash is capped; walking back is always at full speed.");
-            }
-            const auto movementHandIndex = static_cast<std::size_t>(std::clamp(vr.movementHand, 0, 2));
-            if (ImGuiMCP::BeginCombo("Movement hand", kVRMovementHandLabels[movementHandIndex])) {
-                for (std::size_t index = 0; index < kVRMovementHandLabels.size(); ++index) {
-                    const bool isSelected = index == movementHandIndex;
-                    if (ImGuiMCP::Selectable(kVRMovementHandLabels[index], isSelected)) {
-                        vr.movementHand = static_cast<int>(index);
-                    }
-                    if (isSelected) {
-                        ImGuiMCP::SetItemDefaultFocus();
-                    }
-                }
-                ImGuiMCP::EndCombo();
-            }
-            if (ImGuiMCP::IsItemHovered()) {
-                ImGuiMCP::SetTooltip("Automatic follows the game's left-handed mode. Override it if a control mod has moved movement to the other stick.");
-            }
-            ImGuiMCP::Checkbox("Hold an NPC holder out of leash", &vr.holdHolder);
-            if (ImGuiMCP::IsItemHovered()) {
-                ImGuiMCP::SetTooltip("Stops an NPC holder walking away once a leashed player is fully out of leash, since the player cannot drag them.");
-            }
-            ImGuiMCP::Checkbox("Yank to floor", &vr.yank);
-            if (vr.yank) {
-                ImGuiMCP::SetNextItemWidth(ImGuiMCP::CalcItemWidth() * 0.4F);
-                ImGuiMCP::InputFloat("Yank speed", &vr.yankSpeed, 10.0F, 50.0F, "%.0f");
-                ImGuiMCP::SetNextItemWidth(ImGuiMCP::CalcItemWidth() * 0.4F);
-                ImGuiMCP::SliderFloat("Yank alignment", &vr.yankAlignment, 0.0F, 1.0F, "%.2f");
-                ImGuiMCP::SetNextItemWidth(ImGuiMCP::CalcItemWidth() * 0.4F);
-                ImGuiMCP::SliderFloat("Yank minimum tension", &vr.yankMinimumTension, 0.0F, 1.0F, "%.2f");
-                ImGuiMCP::TextWrapped(
-                    "A hand-held leash end moving faster than the yank speed, measured against the body and pointing away from the leashed actor, ragdolls them. Alignment is how directly it has to point away, "
-                    "and tension is how taut the rope has to be first, from minimum to maximum length. Zero tension lets a slack leash yank.");
-            }
-            manager.SetVRSettings(vr);
-        }
-
         void __stdcall RenderSettingsPage() {
             auto& manager = LeashManager::GetSingleton();
             auto simulation = manager.GetSimulationSettings();
@@ -925,7 +871,6 @@ namespace LeashFramework::UI::ModMenu {
                 }
             }
             RenderActorBodyCollisionSettings(simulation.actorBodyCollision);
-            RenderVRSettings();
             manager.SetSimulationSettings(std::move(simulation));
             manager.SetPullPoseSettings(pullPose);
             manager.SetRecoverySettings(recovery);

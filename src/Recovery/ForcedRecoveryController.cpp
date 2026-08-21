@@ -21,6 +21,7 @@ namespace LeashFramework::Recovery {
         constexpr float kPullSpeedPerUnit = 1.5F;
         constexpr float kPullAcceleration = 1800.0F;
         constexpr float kMaximumPhysicsStep = 0.05F;
+        constexpr float kYankImpulseDuration = 0.4F;
 
         struct RagdollSnapshot {
             RE::NiPointer<RE::bhkWorld> world;
@@ -82,10 +83,10 @@ namespace LeashFramework::Recovery {
             return snapshot;
         }
 
-        void PullRagdoll(RE::Actor& a_actor, const RE::NiPoint3& a_collarAnchor, const RE::NiPoint3& a_holderAnchor, float a_maxLength, float a_deltaTime) {
-            auto direction = a_holderAnchor - a_collarAnchor;
-            const auto distance = direction.Unitize();
-            if (distance <= 0.001F) {
+        // Accelerates every ragdoll body towards a_speed along a_direction, both in game
+        // units. Bodies already moving that fast are left alone.
+        void PushRagdoll(RE::Actor& a_actor, RE::NiPoint3 a_direction, float a_speed, float a_deltaTime) {
+            if (a_direction.Unitize() <= 0.001F || !std::isfinite(a_speed) || a_speed <= 0.0F) {
                 return;
             }
 
@@ -95,8 +96,8 @@ namespace LeashFramework::Recovery {
             }
 
             const auto worldScale = RE::bhkWorld::GetWorldScale();
-            const auto excessDistance = std::max(distance - a_maxLength, 0.0F);
-            const auto desiredSpeed = std::clamp(kMinimumPullSpeed + excessDistance * kPullSpeedPerUnit, kMinimumPullSpeed, kMaximumPullSpeed) * worldScale;
+            const auto direction = a_direction;
+            const auto desiredSpeed = a_speed * worldScale;
             const auto maximumVelocityChange = kPullAcceleration * worldScale * std::min(a_deltaTime, kMaximumPhysicsStep);
             const RE::hkVector4 havokDirection{direction};
             RE::BSWriteLockGuard worldLock{snapshot.world->worldLock};
@@ -126,6 +127,17 @@ namespace LeashFramework::Recovery {
                 }
                 body->ApplyLinearImpulse(RE::hkVector4{direction.x * velocityChange * mass, direction.y * velocityChange * mass, direction.z * velocityChange * mass, 0.0F});
             }
+        }
+
+        void PullRagdoll(RE::Actor& a_actor, const RE::NiPoint3& a_collarAnchor, const RE::NiPoint3& a_holderAnchor, float a_maxLength, float a_deltaTime) {
+            const auto direction = a_holderAnchor - a_collarAnchor;
+            const auto distance = direction.Length();
+            if (distance <= 0.001F) {
+                return;
+            }
+
+            const auto excessDistance = std::max(distance - a_maxLength, 0.0F);
+            PushRagdoll(a_actor, direction, std::clamp(kMinimumPullSpeed + excessDistance * kPullSpeedPerUnit, kMinimumPullSpeed, kMaximumPullSpeed), a_deltaTime);
         }
 
         [[nodiscard]] bool RequestRagdoll(RE::Actor& a_actor, const RE::NiPoint3& a_source) {
@@ -161,6 +173,12 @@ namespace LeashFramework::Recovery {
 
     bool ForcedRecoveryController::Update(State& a_state, RE::Actor& a_actor, const RE::NiPoint3& a_collarAnchor, const RE::NiPoint3& a_anchor, const RE::NiPoint3& a_source, float a_maxLength, float a_deltaTime) {
         LF_PROFILE_SCOPE("Controller/ForcedRecovery");
+        const auto yankImpulseActive = a_state.yankImpulseTime > 0.0F;
+        if (yankImpulseActive) {
+            a_state.yankImpulseTime = std::max(a_state.yankImpulseTime - a_deltaTime, 0.0F);
+            PushRagdoll(a_actor, a_state.yankDirection, a_state.yankSpeed, a_deltaTime);
+        }
+
         const auto distance = a_collarAnchor.GetDistance(a_anchor);
         const auto formID = a_actor.GetFormID();
         const auto enabled = IsEnabledFor(_settings, a_actor);
@@ -296,20 +314,30 @@ namespace LeashFramework::Recovery {
             return true;
         }
 
-        PullRagdoll(a_actor, a_collarAnchor, a_anchor, a_maxLength, a_deltaTime);
+        // A yank owns the impulse outright while it lasts; the distance-derived pull
+        // would only fight it.
+        if (!yankImpulseActive) {
+            PullRagdoll(a_actor, a_collarAnchor, a_anchor, a_maxLength, a_deltaTime);
+        }
         return true;
     }
 
     // A yank stands in for the distance trigger: the actor is inside its leash, so
-    // nothing but this flag will get it onto the floor.
-    void ForcedRecoveryController::RequestYank(State& a_state, RE::Actor& a_actor) {
-        if (a_state.active || !IsEnabledFor(_settings, a_actor) || !CanBeginRecovery(a_actor)) {
+    // nothing but the forced flag will get it onto the floor. An actor already down,
+    // getting up, or mid-recovery skips the state change and just takes another shove.
+    void ForcedRecoveryController::RequestYank(State& a_state, RE::Actor& a_actor, const RE::NiPoint3& a_direction, float a_speed) {
+        if (!IsEnabledFor(_settings, a_actor)) {
             return;
         }
-        a_state = {};
-        a_state.active = true;
-        a_state.forced = true;
-        SKSE::log::info("Started forced recovery for {:08X} from a leash yank", a_actor.GetFormID());
+        if (!a_state.active && CanBeginRecovery(a_actor)) {
+            a_state = {};
+            a_state.active = true;
+            a_state.forced = true;
+            SKSE::log::info("Started forced recovery for {:08X} from a leash yank", a_actor.GetFormID());
+        }
+        a_state.yankDirection = a_direction;
+        a_state.yankSpeed = a_speed;
+        a_state.yankImpulseTime = kYankImpulseDuration;
     }
 
     bool ForcedRecoveryController::Release(State& a_state) {

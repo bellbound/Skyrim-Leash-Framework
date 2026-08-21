@@ -14,7 +14,7 @@
 
 namespace LeashFramework::VR {
     namespace {
-        constexpr float kYankCooldown = 2.0F;
+        constexpr float kYankCooldown = 0.4F;
         constexpr float kDirectionEpsilon = 0.001F;
 
         // Bones the player's hands drive, through the VR skeleton or a held node.
@@ -94,13 +94,14 @@ namespace LeashFramework::VR {
         a_settings.yankSpeed = std::isfinite(a_settings.yankSpeed) ? std::max(a_settings.yankSpeed, 1.0F) : defaults.yankSpeed;
         a_settings.yankAlignment = std::isfinite(a_settings.yankAlignment) ? std::clamp(a_settings.yankAlignment, 0.0F, 1.0F) : defaults.yankAlignment;
         a_settings.yankMinimumTension = std::isfinite(a_settings.yankMinimumTension) ? std::clamp(a_settings.yankMinimumTension, 0.0F, 1.0F) : defaults.yankMinimumTension;
+        a_settings.yankImpulseScale = std::isfinite(a_settings.yankImpulseScale) ? std::max(a_settings.yankImpulseScale, 0.0F) : defaults.yankImpulseScale;
         a_settings.movementHand = std::clamp(a_settings.movementHand, 0, 2);
         _settings = a_settings;
     }
 
-    bool VRLeashController::UpdateYank(State& a_state, const Context& a_context) {
+    VRLeashController::Yank VRLeashController::UpdateYank(State& a_state, const Context& a_context) {
         if (!MovementClamp::IsVR()) {
-            return false;
+            return {};
         }
         a_state.yankCooldown = std::max(a_state.yankCooldown - a_context.deltaTime, 0.0F);
 
@@ -108,7 +109,7 @@ namespace LeashFramework::VR {
         const auto eligible = _settings.yank && a_context.holderHandAnchor && a_context.leashed && a_context.holder == player && a_context.leashed != player;
         if (!eligible) {
             a_state.hasLastHolderAnchor = false;
-            return false;
+            return {};
         }
 
         // Measured against the body so walking, riding and teleporting do not read as
@@ -119,30 +120,30 @@ namespace LeashFramework::VR {
         a_state.lastHolderAnchor = holderAnchor;
         a_state.hasLastHolderAnchor = true;
         if (!hadPrevious || a_state.yankCooldown > 0.0F) {
-            return false;
+            return {};
         }
 
         auto motion = holderAnchor - previousAnchor;
         const auto speed = motion.Unitize() / a_context.deltaTime;
         if (speed < _settings.yankSpeed) {
-            return false;
+            return {};
         }
 
         auto away = a_context.holderAnchor - a_context.collarAnchor;
         const auto distance = away.Unitize();
         if (distance <= kDirectionEpsilon || motion.Dot(away) < _settings.yankAlignment) {
-            return false;
+            return {};
         }
 
         const auto tensionRange = std::max(a_context.maxLength - a_context.minLength, 1.0F);
         const auto tension = std::clamp((distance - a_context.minLength) / tensionRange, 0.0F, 1.0F);
         if (tension < _settings.yankMinimumTension) {
-            return false;
+            return {};
         }
 
         a_state.yankCooldown = kYankCooldown;
         SKSE::log::info("Leash yanked at {:.0f} units/s against {:08X} at tension {:.2f}", speed, a_context.leashed->GetFormID(), tension);
-        return true;
+        return {.direction = motion, .speed = speed * _settings.yankImpulseScale, .triggered = true};
     }
 
     bool VRLeashController::UpdateLeashedPlayer(State& a_state, const Context& a_context) {
