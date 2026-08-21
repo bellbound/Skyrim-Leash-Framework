@@ -20,7 +20,7 @@ namespace LeashFramework::VR {
         // Hand speed relative to the body, in units per second, that counts as a yank.
         // With alignment, the only thing deciding whether one triggers - and so whether
         // the actor goes down at all, however little force the yank turns out to carry.
-        float yankSpeed{180.0F};
+        float yankSpeed{230.0F};
         // Distance the hand has to cover while above that speed, in game units, before a
         // yank counts - about 15cm at 70 units to the metre. A single spiking frame
         // carries only a couple of units, so this is what separates a gesture from a
