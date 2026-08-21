@@ -213,7 +213,7 @@ namespace LeashFramework::Recovery {
         }
 
         if (a_state.mode == Mode::kRequestingRagdoll) {
-            if (!a_state.ownsRagdoll && distance <= triggerDistance) {
+            if (!a_state.ownsRagdoll && !a_state.forced && distance <= triggerDistance) {
                 if (a_state.requestIssued) {
                     BeginRecovery(a_state);
                     if (!UpdateRecovery(a_state, a_actor, a_deltaTime)) {
@@ -300,6 +300,18 @@ namespace LeashFramework::Recovery {
         return true;
     }
 
+    // A yank stands in for the distance trigger: the actor is inside its leash, so
+    // nothing but this flag will get it onto the floor.
+    void ForcedRecoveryController::RequestYank(State& a_state, RE::Actor& a_actor) {
+        if (a_state.active || !IsEnabledFor(_settings, a_actor) || !CanBeginRecovery(a_actor)) {
+            return;
+        }
+        a_state = {};
+        a_state.active = true;
+        a_state.forced = true;
+        SKSE::log::info("Started forced recovery for {:08X} from a leash yank", a_actor.GetFormID());
+    }
+
     bool ForcedRecoveryController::Release(State& a_state) {
         if (!a_state.active) {
             return false;
@@ -318,6 +330,7 @@ namespace LeashFramework::Recovery {
         a_state.modeElapsed = 0.0F;
         a_state.recoveryElapsed = 0.0F;
         a_state.getUpEndQueued = false;
+        a_state.forced = false;
     }
 
     void ForcedRecoveryController::BeginCooldown(State& a_state) {
@@ -329,6 +342,7 @@ namespace LeashFramework::Recovery {
         a_state.requestIssued = false;
         a_state.knockdownObserved = false;
         a_state.getUpEndQueued = false;
+        a_state.forced = false;
     }
 
     bool ForcedRecoveryController::UpdateRecovery(State& a_state, RE::Actor& a_actor, float a_deltaTime) {

@@ -7,6 +7,8 @@
 #include "../Movement/DirectLocomotion.h"
 #include "../PCH.h"
 #include "../Recovery/ForcedRecoveryController.h"
+#include "../VR/MovementClamp.h"
+#include "../VR/VRLeashController.h"
 #include "PullController.h"
 
 namespace LeashFramework {
@@ -85,8 +87,10 @@ namespace LeashFramework {
         }
     }  // namespace
 
-    LeashInstance::LeashInstance(LeashDefinition a_definition, PullController& a_pullController, Recovery::ForcedRecoveryController& a_recoveryController, Animation::PullPoseController& a_pullPoseController)
-        : _definition(std::move(a_definition)), _anchor(_definition), _pullController(a_pullController), _recoveryController(a_recoveryController), _pullPoseController(a_pullPoseController) {
+    LeashInstance::LeashInstance(LeashDefinition a_definition, PullController& a_pullController, Recovery::ForcedRecoveryController& a_recoveryController, Animation::PullPoseController& a_pullPoseController,
+        VR::VRLeashController& a_vrController)
+        : _definition(std::move(a_definition)), _anchor(_definition), _pullController(a_pullController), _recoveryController(a_recoveryController), _pullPoseController(a_pullPoseController),
+          _vrController(a_vrController) {
         if (auto* holder = RE::TESForm::LookupByID<RE::Actor>(_definition.holderFormID)) {
             _holder = holder->GetHandle();
         }
@@ -109,6 +113,7 @@ namespace LeashFramework {
     bool LeashInstance::ReleaseControl() {
         const auto releasedPull = ReleasePull();
         const auto releasedRecovery = _recoveryController.Release(_recoveryState);
+        _vrController.Release(_vrState, _holder.get().get());
         _pullPoseController.Reset(_pullPoseState);
         return releasedPull || releasedRecovery;
     }
@@ -176,8 +181,29 @@ namespace LeashFramework {
         if (!a_allowForcedRecovery) {
             _recoveryController.Release(_recoveryState);
         }
+
+        const VR::VRLeashController::Context vrContext{.leashed = leashed.get(),
+            .holder = holder.get(),
+            .collarAnchor = collarAnchor,
+            .holderAnchor = leasherAnchor,
+            .minLength = _definition.minLength,
+            .maxLength = _definition.maxLength,
+            .deltaTime = a_deltaTime,
+            .holderHandAnchor = VR::MovementClamp::IsVR() && !holderOwnsMesh && VR::IsHandHeldAnchor(_definition.anchor)};
+        if (a_allowForcedRecovery && _vrController.UpdateYank(_vrState, vrContext)) {
+            _recoveryController.RequestYank(_recoveryState, *leashed);
+        }
+
         const auto forcedRecoveryActive = a_allowForcedRecovery && _recoveryController.Update(_recoveryState, *leashed, collarAnchor, leasherAnchor, pullGoal, _definition.maxLength, a_deltaTime);
+        // In VR the leashed player steers themselves against a capped thumbstick, so
+        // direct locomotion has to stay off them.
+        auto vrSteersPlayer = false;
         if (forcedRecoveryActive) {
+            _vrController.Release(_vrState, holder.get());
+        } else {
+            vrSteersPlayer = _vrController.UpdateLeashedPlayer(_vrState, vrContext);
+        }
+        if (forcedRecoveryActive || vrSteersPlayer) {
             _pullController.Release(_pullState, leashed.get());
         } else {
             _pullController.Update(_pullState, *leashed, collarAnchor, pullGoal, pullGoalCell, _definition.minLength, _definition.maxLength, a_deltaTime);

@@ -36,9 +36,12 @@ namespace LeashFramework::Recovery {
             bool requestIssued{};
             bool knockdownObserved{};
             bool getUpEndQueued{};
+            // Set by a leash yank, which ragdolls regardless of distance.
+            bool forced{};
         };
 
         [[nodiscard]] bool Update(State& a_state, RE::Actor& a_actor, const RE::NiPoint3& a_collarAnchor, const RE::NiPoint3& a_anchor, const RE::NiPoint3& a_source, float a_maxLength, float a_deltaTime);
+        void RequestYank(State& a_state, RE::Actor& a_actor);
         bool Release(State& a_state);
         void BeginRecovery(State& a_state);
         void BeginCooldown(State& a_state);

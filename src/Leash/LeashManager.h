@@ -9,6 +9,7 @@
 #include "../Physics/ActorBodyCollision.h"
 #include "../Physics/SimulationSettings.h"
 #include "../Recovery/ForcedRecoveryController.h"
+#include "../VR/VRLeashController.h"
 #include "LeashDefinition.h"
 #include "LeashTeleportController.h"
 #include "PullController.h"
@@ -46,6 +47,8 @@ namespace LeashFramework {
         void SetTeleportSettings(LeashTeleportSettings a_settings);
         [[nodiscard]] Animation::PullPoseSettings GetPullPoseSettings() const;
         void SetPullPoseSettings(Animation::PullPoseSettings a_settings);
+        [[nodiscard]] VR::VRLeashSettings GetVRSettings() const;
+        void SetVRSettings(VR::VRLeashSettings a_settings);
         [[nodiscard]] bool PullDiagnosticsEnabled() const;
         void SetPullDiagnosticsEnabled(bool a_enabled);
         void HandlePreLoadGame();
@@ -72,6 +75,7 @@ namespace LeashFramework {
         Recovery::ForcedRecoveryController _recoveryController;
         LeashTeleportController _teleportController;
         Animation::PullPoseController _pullPoseController;
+        VR::VRLeashController _vrController;
         std::vector<std::unique_ptr<LeashInstance>> _leashes;
         Physics::ActorBodyCollision _actorBodyCollision;
         Physics::SimulationSettings _settings;

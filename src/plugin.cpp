@@ -5,6 +5,7 @@
 #include "Papyrus/LeashPapyrus.h"
 #include "Serialization/LeashSerialization.h"
 #include "UI/ModMenu.h"
+#include "VR/MovementClamp.h"
 
 namespace {
     void OnSKSEMessage(SKSE::MessagingInterface::Message* a_msg) {
@@ -33,6 +34,7 @@ namespace {
         if (a_msg->type == SKSE::MessagingInterface::kDataLoaded) {
             LeashFramework::ActorRestrictions::ResolveFactions();
             LeashFramework::Hooks::FrameHook::Install();
+            LeashFramework::VR::MovementClamp::Install();
             LeashFramework::UI::ModMenu::Register();
         }
     }

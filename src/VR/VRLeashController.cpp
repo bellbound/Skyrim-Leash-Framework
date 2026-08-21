@@ -1,0 +1,210 @@
+#include "VRLeashController.h"
+
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <cmath>
+#include <string_view>
+#include <type_traits>
+#include <variant>
+
+#include "../Movement/DirectLocomotion.h"
+#include "../PCH.h"
+#include "MovementClamp.h"
+
+namespace LeashFramework::VR {
+    namespace {
+        constexpr float kYankCooldown = 2.0F;
+        constexpr float kDirectionEpsilon = 0.001F;
+
+        // Bones the player's hands drive, through the VR skeleton or a held node.
+        constexpr std::array kHandHeldBones{"hand"sv, "forearm"sv, "upperarm"sv, "finger"sv, "weapon"sv, "shield"sv, "wand"sv, "controller"sv};
+
+        [[nodiscard]] bool ContainsInsensitive(std::string_view a_haystack, std::string_view a_needle) {
+            if (a_needle.empty() || a_needle.size() > a_haystack.size()) {
+                return false;
+            }
+            const auto lower = [](char a_character) { return static_cast<char>(std::tolower(static_cast<unsigned char>(a_character))); };
+            for (std::size_t start = 0; start + a_needle.size() <= a_haystack.size(); ++start) {
+                bool matched = true;
+                for (std::size_t index = 0; index < a_needle.size(); ++index) {
+                    if (lower(a_haystack[start + index]) != a_needle[index]) {
+                        matched = false;
+                        break;
+                    }
+                }
+                if (matched) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        [[nodiscard]] bool CanHold(const RE::Actor& a_actor) {
+            const auto* actorState = a_actor.AsActorState();
+            return !a_actor.IsDead(false) && !a_actor.IsInRagdollState() && !actorState->IsUnconscious() && actorState->GetLifeState() != RE::ACTOR_LIFE_STATE::kRestrained &&
+                   !a_actor.GetActorRuntimeData().boolFlags.any(RE::Actor::BOOL_FLAGS::kMovementBlocked);
+        }
+
+        // The thumbstick basis flattened to the ground plane, matching the conversion
+        // PullController uses to read the player's move input.
+        [[nodiscard]] bool GetStickBasis(const RE::Actor& a_player, RE::NiPoint3& a_right, RE::NiPoint3& a_forward) {
+            if (const auto* camera = RE::PlayerCamera::GetSingleton(); camera && camera->cameraRoot) {
+                const auto& rotation = camera->cameraRoot->world.rotate;
+                a_right = {rotation.entry[0][0], rotation.entry[1][0], 0.0F};
+                a_forward = {rotation.entry[0][1], rotation.entry[1][1], 0.0F};
+            } else {
+                const auto heading = a_player.GetAngleZ();
+                a_right = {std::cos(heading), -std::sin(heading), 0.0F};
+                a_forward = {std::sin(heading), std::cos(heading), 0.0F};
+            }
+            return a_right.Unitize() > kDirectionEpsilon && a_forward.Unitize() > kDirectionEpsilon;
+        }
+
+        [[nodiscard]] bool UseLeftHandForMovement(std::int32_t a_movementHand) {
+            switch (a_movementHand) {
+                case 1:
+                    return true;
+                case 2:
+                    return false;
+                default:
+                    // Movement lives on the off hand, which left-handed mode swaps.
+                    return !RE::BSOpenVRControllerDevice::IsLeftHandedMode();
+            }
+        }
+    }  // namespace
+
+    bool IsHandHeldAnchor(const LeashAnchorDefinition& a_anchor) {
+        return std::visit(
+            []<typename T>(const T& a_value) {
+                if constexpr (std::is_same_v<T, HandAnchor>) {
+                    return true;
+                } else if constexpr (std::is_same_v<T, ActorBoneAnchor>) {
+                    return std::ranges::any_of(kHandHeldBones, [&](std::string_view a_bone) { return ContainsInsensitive(a_value.boneName, a_bone); });
+                } else {
+                    return false;
+                }
+            },
+            a_anchor);
+    }
+
+    void VRLeashController::SetSettings(VRLeashSettings a_settings) noexcept {
+        const VRLeashSettings defaults;
+        a_settings.softZone = std::isfinite(a_settings.softZone) ? std::max(a_settings.softZone, 1.0F) : defaults.softZone;
+        a_settings.yankSpeed = std::isfinite(a_settings.yankSpeed) ? std::max(a_settings.yankSpeed, 1.0F) : defaults.yankSpeed;
+        a_settings.yankAlignment = std::isfinite(a_settings.yankAlignment) ? std::clamp(a_settings.yankAlignment, 0.0F, 1.0F) : defaults.yankAlignment;
+        a_settings.yankMinimumTension = std::isfinite(a_settings.yankMinimumTension) ? std::clamp(a_settings.yankMinimumTension, 0.0F, 1.0F) : defaults.yankMinimumTension;
+        a_settings.movementHand = std::clamp(a_settings.movementHand, 0, 2);
+        _settings = a_settings;
+    }
+
+    bool VRLeashController::UpdateYank(State& a_state, const Context& a_context) {
+        if (!MovementClamp::IsVR()) {
+            return false;
+        }
+        a_state.yankCooldown = std::max(a_state.yankCooldown - a_context.deltaTime, 0.0F);
+
+        auto* player = RE::PlayerCharacter::GetSingleton();
+        const auto eligible = _settings.yank && a_context.holderHandAnchor && a_context.leashed && a_context.holder == player && a_context.leashed != player;
+        if (!eligible) {
+            a_state.hasLastHolderAnchor = false;
+            return false;
+        }
+
+        // Measured against the body so walking, riding and teleporting do not read as
+        // hand movement.
+        const auto holderAnchor = a_context.holderAnchor - player->GetPosition();
+        const auto previousAnchor = a_state.lastHolderAnchor;
+        const auto hadPrevious = a_state.hasLastHolderAnchor;
+        a_state.lastHolderAnchor = holderAnchor;
+        a_state.hasLastHolderAnchor = true;
+        if (!hadPrevious || a_state.yankCooldown > 0.0F) {
+            return false;
+        }
+
+        auto motion = holderAnchor - previousAnchor;
+        const auto speed = motion.Unitize() / a_context.deltaTime;
+        if (speed < _settings.yankSpeed) {
+            return false;
+        }
+
+        auto away = a_context.holderAnchor - a_context.collarAnchor;
+        const auto distance = away.Unitize();
+        if (distance <= kDirectionEpsilon || motion.Dot(away) < _settings.yankAlignment) {
+            return false;
+        }
+
+        const auto tensionRange = std::max(a_context.maxLength - a_context.minLength, 1.0F);
+        const auto tension = std::clamp((distance - a_context.minLength) / tensionRange, 0.0F, 1.0F);
+        if (tension < _settings.yankMinimumTension) {
+            return false;
+        }
+
+        a_state.yankCooldown = kYankCooldown;
+        SKSE::log::info("Leash yanked at {:.0f} units/s against {:08X} at tension {:.2f}", speed, a_context.leashed->GetFormID(), tension);
+        return true;
+    }
+
+    bool VRLeashController::UpdateLeashedPlayer(State& a_state, const Context& a_context) {
+        if (!MovementClamp::IsVR()) {
+            return false;
+        }
+        auto* player = RE::PlayerCharacter::GetSingleton();
+        if (!_settings.clampMovement || !player || a_context.leashed != player) {
+            Release(a_state, a_context.holder);
+            return false;
+        }
+
+        auto away = a_context.collarAnchor - a_context.holderAnchor;
+        away.z = 0.0F;
+        const auto distance = away.Unitize();
+        if (distance <= kDirectionEpsilon) {
+            Release(a_state, a_context.holder);
+            return false;
+        }
+
+        RE::NiPoint3 right;
+        RE::NiPoint3 forward;
+        if (!GetStickBasis(*player, right, forward)) {
+            Release(a_state, a_context.holder);
+            return false;
+        }
+
+        const auto slack = std::clamp((a_context.maxLength - distance) / _settings.softZone, 0.0F, 1.0F);
+        MovementClamp::Publish(UseLeftHandForMovement(_settings.movementHand), slack, away.Dot(right), away.Dot(forward));
+
+        // Out of leash entirely: the player cannot drag an NPC holder, so hold the holder
+        // where it stands rather than let it walk off a rope it is not pulling.
+        if (_settings.holdHolder && slack <= 0.0F && a_context.holder && !a_context.holder->IsPlayerRef()) {
+            HoldHolder(a_state, *a_context.holder);
+        } else {
+            Release(a_state, a_context.holder);
+        }
+        return true;
+    }
+
+    void VRLeashController::HoldHolder(State& a_state, RE::Actor& a_holder) {
+        if (!a_state.holdingHolder) {
+            if (!CanHold(a_holder) || Movement::IsDirectLocomotionActive(a_holder) || !Movement::StartDirectLocomotion(a_holder, false)) {
+                return;
+            }
+            a_state.holdingHolder = true;
+            SKSE::log::info("Holding leash holder {:08X} while the player is out of leash", a_holder.GetFormID());
+        }
+        if (!CanHold(a_holder) || !Movement::IsDirectLocomotionActive(a_holder)) {
+            Release(a_state, std::addressof(a_holder));
+            return;
+        }
+        static_cast<void>(Movement::DriveDirectLocomotion(a_holder, a_holder.GetPosition(), 0.0F));
+    }
+
+    void VRLeashController::Release(State& a_state, RE::Actor* a_holder) {
+        if (!a_state.holdingHolder) {
+            return;
+        }
+        a_state.holdingHolder = false;
+        if (a_holder) {
+            Movement::StopDirectLocomotion(*a_holder);
+        }
+    }
+}  // namespace LeashFramework::VR

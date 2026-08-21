@@ -8,6 +8,7 @@
 #include "../Physics/RopeSolver.h"
 #include "../Physics/SimulationSettings.h"
 #include "../Recovery/ForcedRecoveryController.h"
+#include "../VR/VRLeashController.h"
 #include "LeashAnchor.h"
 #include "LeashDefinition.h"
 #include "LeashTeleportController.h"
@@ -20,7 +21,8 @@ namespace LeashFramework::Physics {
 namespace LeashFramework {
     class LeashInstance {
     public:
-        LeashInstance(LeashDefinition a_definition, PullController& a_pullController, Recovery::ForcedRecoveryController& a_recoveryController, Animation::PullPoseController& a_pullPoseController);
+        LeashInstance(LeashDefinition a_definition, PullController& a_pullController, Recovery::ForcedRecoveryController& a_recoveryController, Animation::PullPoseController& a_pullPoseController,
+            VR::VRLeashController& a_vrController);
 
         [[nodiscard]] const LeashDefinition& GetDefinition() const;
         void SetMinLength(float a_length) noexcept;
@@ -46,11 +48,13 @@ namespace LeashFramework {
         PullController& _pullController;
         Recovery::ForcedRecoveryController& _recoveryController;
         Animation::PullPoseController& _pullPoseController;
+        VR::VRLeashController& _vrController;
         // Controller state lives with the leash so it can't get out of sync with separate actor ID maps.
         PullController::State _pullState;
         Recovery::ForcedRecoveryController::State _recoveryState;
         Animation::PullPoseController::State _pullPoseState;
         LeashTeleportController::State _teleportState;
+        VR::VRLeashController::State _vrState;
         RE::ActorHandle _holder;
         RE::ActorHandle _leashed;
         RE::NiPointer<RE::NiAVObject> _boundMeshRoot;

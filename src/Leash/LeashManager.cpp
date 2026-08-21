@@ -7,6 +7,7 @@
 
 #include "../PCH.h"
 #include "../UI/ModMenu.h"
+#include "../VR/MovementClamp.h"
 #include "LeashInstance.h"
 
 namespace LeashFramework {
@@ -76,6 +77,10 @@ namespace LeashFramework {
         a_settings.constraintIterations = std::clamp(a_settings.constraintIterations, Physics::SimulationSettings::kMinimumConstraintIterations, Physics::SimulationSettings::kMaximumConstraintIterations);
         _settings = a_settings;
     }
+
+    VR::VRLeashSettings LeashManager::GetVRSettings() const { return _vrController.GetSettings(); }
+
+    void LeashManager::SetVRSettings(VR::VRLeashSettings a_settings) { _vrController.SetSettings(a_settings); }
 
     Recovery::ForcedRecoverySettings LeashManager::GetRecoverySettings() const { return _recoveryController.GetSettings(); }
 
@@ -266,7 +271,7 @@ namespace LeashFramework {
         if (replaced) {
             SendLeashEvent("LeashFramework_OnUnleash", "replaced", leashedFormID);
         }
-        _leashes.push_back(std::make_unique<LeashInstance>(std::move(definition), _pullController, _recoveryController, _pullPoseController));
+        _leashes.push_back(std::make_unique<LeashInstance>(std::move(definition), _pullController, _recoveryController, _pullPoseController, _vrController));
         RefreshActorFactions(affectedActorFormIDs);
         SendLeashEvent("LeashFramework_OnLeash", replaced ? "replaced" : "applied", leashedFormID);
         SKSE::log::info("Applied leash to {:08X}", leashedFormID);
@@ -435,6 +440,7 @@ namespace LeashFramework {
                 }
             }
             _simulationSuspended = true;
+            VR::MovementClamp::Clear();
             return;
         }
 
@@ -456,6 +462,7 @@ namespace LeashFramework {
                 leash->Tick(a_deltaTime, _settings, actorCollision, teleportResult != LeashTeleportController::UpdateResult::kPending);
             }
         }
+        VR::MovementClamp::EndFrame();
         if (actorCollision && UI::ModMenu::IsActorCollisionDebugEnabled()) {
             _actorBodyCollision.DrawDebug();
         }
@@ -536,7 +543,7 @@ namespace LeashFramework {
             AddActorFormID(affectedActorFormIDs, definition.holderFormID);
             affectedActorFormIDs.push_back(definition.leashedFormID);
             const auto leashedFormID = definition.leashedFormID;
-            _leashes.push_back(std::make_unique<LeashInstance>(std::move(definition), _pullController, _recoveryController, _pullPoseController));
+            _leashes.push_back(std::make_unique<LeashInstance>(std::move(definition), _pullController, _recoveryController, _pullPoseController, _vrController));
             loadedActorFormIDs.push_back(leashedFormID);
             ++loaded;
         }
