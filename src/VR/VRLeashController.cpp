@@ -93,7 +93,6 @@ namespace LeashFramework::VR {
         a_settings.softZone = std::isfinite(a_settings.softZone) ? std::max(a_settings.softZone, 1.0F) : defaults.softZone;
         a_settings.yankSpeed = std::isfinite(a_settings.yankSpeed) ? std::max(a_settings.yankSpeed, 1.0F) : defaults.yankSpeed;
         a_settings.yankAlignment = std::isfinite(a_settings.yankAlignment) ? std::clamp(a_settings.yankAlignment, 0.0F, 1.0F) : defaults.yankAlignment;
-        a_settings.yankMinimumTension = std::isfinite(a_settings.yankMinimumTension) ? std::clamp(a_settings.yankMinimumTension, 0.0F, 1.0F) : defaults.yankMinimumTension;
         a_settings.yankImpulseScale = std::isfinite(a_settings.yankImpulseScale) ? std::max(a_settings.yankImpulseScale, 0.0F) : defaults.yankImpulseScale;
         a_settings.yankRopeBias = std::isfinite(a_settings.yankRopeBias) ? std::clamp(a_settings.yankRopeBias, 0.0F, 1.0F) : defaults.yankRopeBias;
         a_settings.yankOpposingWeight = std::isfinite(a_settings.yankOpposingWeight) ? std::clamp(a_settings.yankOpposingWeight, 0.0F, 1.0F) : defaults.yankOpposingWeight;
@@ -139,24 +138,16 @@ namespace LeashFramework::VR {
         }
 
         const auto rope = a_context.holderAnchor - a_context.collarAnchor;
-        const auto ropeLength = rope.Length();
 
         auto alignmentRope = rope;
         auto alignmentMotion = handDirection;
         if (a_context.leashedDown) {
-            // An actor already on the floor is a different problem. The rope to their
-            // collar runs mostly vertical and carries no tension, so neither gate
-            // describes a drag: judge the pull along the ground and let it land however
-            // slack the leash is.
+            // The rope to a collar on the floor runs mostly vertical, so aligning against
+            // it would ask for a yank straight up. Judge the pull along the ground, which
+            // is what dragging one of them actually looks like.
             alignmentRope.z = 0.0F;
             alignmentMotion.z = 0.0F;
             alignmentMotion.Unitize();
-        } else {
-            const auto tensionRange = std::max(a_context.maxLength - a_context.minLength, 1.0F);
-            const auto tension = std::clamp((ropeLength - a_context.minLength) / tensionRange, 0.0F, 1.0F);
-            if (tension < _settings.yankMinimumTension) {
-                return {};
-            }
         }
 
         // Directly under the hand there is no direction to align against, so anything counts.

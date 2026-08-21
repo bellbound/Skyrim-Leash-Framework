@@ -15,17 +15,16 @@ namespace LeashFramework::VR {
         // Distance before maximum length at which the movement cap starts biting.
         float softZone{100.0F};
         // Hand speed relative to the body, in units per second, that counts as a yank.
-        float yankSpeed{180.0F};
+        // The only thing that decides whether one triggers, along with alignment.
+        float yankSpeed{280.0F};
         // How closely the yank has to point away from the leashed actor, as a dot
         // product. 0.866 is 30 degrees.
         float yankAlignment{0.866F};
-        // Rope tension, from minimum to maximum length, below which a yank does nothing.
-        float yankMinimumTension{0.1F};
         // Multiplies the hand speed that the yank hands to the ragdoll.
-        float yankImpulseScale{0.33F};
+        float yankImpulseScale{0.43F};
         // How much of the yank is redirected along the rope rather than following the
         // hand. A taut rope can only pull along itself; one is fully physical.
-        float yankRopeBias{0.4F};
+        float yankRopeBias{0.28F};
         // How much movement fighting the yank counts against it, against one for movement
         // helping it. Below one so a mistimed step cannot cancel a real yank.
         float yankOpposingWeight{0.35F};
@@ -61,7 +60,6 @@ namespace LeashFramework::VR {
             RE::Actor* holder{};
             RE::NiPoint3 collarAnchor;
             RE::NiPoint3 holderAnchor;
-            float minLength{};
             float maxLength{};
             float deltaTime{};
             bool holderHandAnchor{};

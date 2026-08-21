@@ -186,7 +186,6 @@ namespace LeashFramework {
             .holder = holder.get(),
             .collarAnchor = collarAnchor,
             .holderAnchor = leasherAnchor,
-            .minLength = _definition.minLength,
             .maxLength = _definition.maxLength,
             .deltaTime = a_deltaTime,
             .holderHandAnchor = VR::MovementClamp::IsVR() && !holderOwnsMesh && VR::IsHandHeldAnchor(_definition.anchor),
