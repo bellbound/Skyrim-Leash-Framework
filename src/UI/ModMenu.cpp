@@ -49,8 +49,9 @@ namespace LeashFramework::UI::ModMenu {
         int closedHand{};
         bool persistent{true};
         bool enablePullDiagnostics{};
+        // Leash.esm ships four armours; the fifth slot is left blank for a user-supplied one.
         std::array<ArmorEntry, 5> armorEntries{ArmorEntry{"Leash.esm", "800 #Body Rope"}, ArmorEntry{"Leash.esm", "804 #Neck Rope"}, ArmorEntry{"Leash.esm", "806 #Neck Chain"},
-            ArmorEntry{"Leash.esm", "32ce #Magic Rope"}, ArmorEntry{"Leash.esm", "d69 #Leasher-held shield Leash"}};
+            ArmorEntry{"Leash.esm", "2ce #Neck Runes"}, ArmorEntry{}};
 
         struct glaze {
             using T = DebugSettings;

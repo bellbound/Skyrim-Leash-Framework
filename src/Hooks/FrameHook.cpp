@@ -30,6 +30,14 @@ namespace LeashFramework::Hooks {
     void FrameHook::SetSettings(FrameHookSettings a_settings) { _settings = a_settings; }
 
     void FrameHook::InstallAIControlledCameraFreedomHook() {
+        // VR gains nothing here - its camera is the headset - and this is the one
+        // address without a VR offset: RELOCATION_ID report_and_fails on a miss,
+        // and +0x43 is only ever verified as "some call".
+        if (REL::Module::IsVR()) {
+            SKSE::log::info("Skipping AI-controlled camera freedom hook on VR");
+            return;
+        }
+
         REL::Relocation<std::uintptr_t> setFreeRotationMode{RELOCATION_ID(49968, 50904)};
         REL::Relocation<std::uintptr_t> callSite{setFreeRotationMode.address() + 0x43};
         constexpr std::uint8_t expectedOpcode = 0xE8;

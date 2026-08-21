@@ -140,6 +140,14 @@ namespace LeashFramework::Recovery {
         [[nodiscard]] bool RequestGetUp(RE::Actor& a_actor) { return RE::SourceActionMap::DoAction(std::addressof(a_actor), RE::DEFAULT_OBJECT::kActionGetUp); }
 
         void QueueGetUpEnd(RE::Actor& a_actor) {
+            // No verified VR address: neither SE id is in the VR Address Library,
+            // and 0x722DC0 is not this function in VR - it faults on a misaligned
+            // stack. Skipping only loses the nudge that cuts the get-up short; the
+            // actor still stands, with kRecoveryTimeout as the backstop.
+            if (REL::Module::IsVR()) {
+                return;
+            }
+
             using GetUpEndHandler = bool (*)(void*, RE::Actor*);
             static REL::Relocation<GetUpEndHandler> getUpEndHandler{REL::VariantID(41799, 42880, 0x722DC0)};
             static_cast<void>(getUpEndHandler(nullptr, std::addressof(a_actor)));
