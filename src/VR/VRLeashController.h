@@ -26,6 +26,13 @@ namespace LeashFramework::VR {
         // carries only a couple of units, so this is what separates a gesture from a
         // glitch.
         float yankMinimumTravel{10.5F};
+        // Ceiling on how fast the hand can be gaining speed, averaged over a third of a
+        // frame at 90Hz. A player position jump reads as the hand crossing the room in one
+        // frame; measured yanks stay under 10k while those jumps sit above 23k.
+        float yankMaximumAcceleration{15000.0F};
+        // Impulse below which the yank is dropped instead of being delivered. A tug too
+        // weak to move them should not floor them either.
+        float yankMinimumImpulse{75.0F};
         // How closely the yank has to point away from the leashed actor, as a dot
         // product. 0.866 is 30 degrees.
         float yankAlignment{0.866F};

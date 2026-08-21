@@ -16,6 +16,7 @@ namespace LeashFramework::VR {
     namespace {
         constexpr float kYankCooldown = 0.4F;
         constexpr float kDirectionEpsilon = 0.001F;
+        constexpr float kAccelerationWindow = 0.033F;
         constexpr float kMaximumYankSpeed = 2500.0F;
 
         // Bones the player's hands drive, through the VR skeleton or a held node.
@@ -123,6 +124,8 @@ namespace LeashFramework::VR {
         a_settings.softZone = std::isfinite(a_settings.softZone) ? std::max(a_settings.softZone, 1.0F) : defaults.softZone;
         a_settings.yankSpeed = std::isfinite(a_settings.yankSpeed) ? std::max(a_settings.yankSpeed, 1.0F) : defaults.yankSpeed;
         a_settings.yankMinimumTravel = std::isfinite(a_settings.yankMinimumTravel) ? std::max(a_settings.yankMinimumTravel, 0.0F) : defaults.yankMinimumTravel;
+        a_settings.yankMaximumAcceleration = std::isfinite(a_settings.yankMaximumAcceleration) ? std::max(a_settings.yankMaximumAcceleration, 0.0F) : defaults.yankMaximumAcceleration;
+        a_settings.yankMinimumImpulse = std::isfinite(a_settings.yankMinimumImpulse) ? std::max(a_settings.yankMinimumImpulse, 0.0F) : defaults.yankMinimumImpulse;
         a_settings.yankDownLift = std::isfinite(a_settings.yankDownLift) ? std::max(a_settings.yankDownLift, 0.0F) : defaults.yankDownLift;
         a_settings.yankGetUpBoost = std::isfinite(a_settings.yankGetUpBoost) ? std::max(a_settings.yankGetUpBoost, 0.0F) : defaults.yankGetUpBoost;
         a_settings.yankAlignment = std::isfinite(a_settings.yankAlignment) ? std::clamp(a_settings.yankAlignment, 0.0F, 1.0F) : defaults.yankAlignment;
@@ -191,6 +194,18 @@ namespace LeashFramework::VR {
         a_state.yankTravel += travelled;
         a_state.yankFastTime += a_context.deltaTime;
         if (a_state.yankTravel < _settings.yankMinimumTravel) {
+            return {};
+        }
+
+        // A hand cannot gain speed this hard. What can is the player position jumping under
+        // a still hand, which the body-relative gesture reads as an enormous one-frame yank
+        // and which clears the travel gate in that single frame. Measured against real
+        // yanks the two do not overlap, so this costs nothing real.
+        if (const auto acceleration = AccelerationOver(a_state, kAccelerationWindow); acceleration > _settings.yankMaximumAcceleration) {
+            SKSE::log::info("Yank against {:08X} dropped: {:.0f} u/s in {:.0f}ms is {:.0f} u/s2, past the {:.0f} ceiling", a_context.leashed->GetFormID(), speed,
+                a_state.yankFastTime * 1000.0F, acceleration, _settings.yankMaximumAcceleration);
+            a_state.yankTravel = 0.0F;
+            a_state.yankFastTime = 0.0F;
             return {};
         }
 
@@ -264,11 +279,14 @@ namespace LeashFramework::VR {
             finalSpeed *= _settings.yankGetUpBoost;
         }
 
-        // Nothing gates on acceleration yet. Logged over several windows so the shape of
-        // a real yank can be read off the data before a threshold is chosen.
-        SKSE::log::info("Yank run-up for {:08X}: speed {:.0f} u/s over {:.0f}ms and {:.1f} units, accel 1f {:.0f}, 33ms {:.0f}, 50ms {:.0f}, 100ms {:.0f}, 200ms {:.0f} u/s2",
-            a_context.leashed->GetFormID(), speed, a_state.yankFastTime * 1000.0F, a_state.yankTravel, AccelerationOver(a_state, 0.0F), AccelerationOver(a_state, 0.033F),
-            AccelerationOver(a_state, 0.05F), AccelerationOver(a_state, 0.1F), AccelerationOver(a_state, 0.2F));
+        // Too soft to be worth a ragdoll. Left uncommitted rather than reset, so a tug
+        // still building has the next frame to earn it.
+        if (finalSpeed < _settings.yankMinimumImpulse) {
+            return {};
+        }
+
+        SKSE::log::info("Yank run-up for {:08X}: speed {:.0f} u/s over {:.0f}ms and {:.1f} units, accel {:.0f} u/s2", a_context.leashed->GetFormID(), speed,
+            a_state.yankFastTime * 1000.0F, a_state.yankTravel, AccelerationOver(a_state, kAccelerationWindow));
 
         a_state.yankTravel = 0.0F;
         a_state.yankFastTime = 0.0F;
