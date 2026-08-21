@@ -16,6 +16,7 @@ namespace LeashFramework::VR {
     namespace {
         constexpr float kYankCooldown = 0.4F;
         constexpr float kDirectionEpsilon = 0.001F;
+        constexpr float kMaximumYankSpeed = 2500.0F;
 
         // Bones the player's hands drive, through the VR skeleton or a held node.
         constexpr std::array kHandHeldBones{"hand"sv, "forearm"sv, "upperarm"sv, "finger"sv, "weapon"sv, "shield"sv, "wand"sv, "controller"sv};
@@ -94,6 +95,8 @@ namespace LeashFramework::VR {
         a_settings.yankSpeed = std::isfinite(a_settings.yankSpeed) ? std::max(a_settings.yankSpeed, 1.0F) : defaults.yankSpeed;
         a_settings.yankAlignment = std::isfinite(a_settings.yankAlignment) ? std::clamp(a_settings.yankAlignment, 0.0F, 1.0F) : defaults.yankAlignment;
         a_settings.yankImpulseScale = std::isfinite(a_settings.yankImpulseScale) ? std::max(a_settings.yankImpulseScale, 0.0F) : defaults.yankImpulseScale;
+        a_settings.yankSpeedPivot = std::isfinite(a_settings.yankSpeedPivot) ? std::max(a_settings.yankSpeedPivot, 1.0F) : defaults.yankSpeedPivot;
+        a_settings.yankSpeedCurve = std::isfinite(a_settings.yankSpeedCurve) ? std::clamp(a_settings.yankSpeedCurve, 0.1F, 4.0F) : defaults.yankSpeedCurve;
         a_settings.yankRopeBias = std::isfinite(a_settings.yankRopeBias) ? std::clamp(a_settings.yankRopeBias, 0.0F, 1.0F) : defaults.yankRopeBias;
         a_settings.yankOpposingWeight = std::isfinite(a_settings.yankOpposingWeight) ? std::clamp(a_settings.yankOpposingWeight, 0.0F, 1.0F) : defaults.yankOpposingWeight;
         a_settings.yankLeashedWeight = std::isfinite(a_settings.yankLeashedWeight) ? std::clamp(a_settings.yankLeashedWeight, 0.0F, 1.0F) : defaults.yankLeashedWeight;
@@ -186,11 +189,16 @@ namespace LeashFramework::VR {
         const auto collarSpeed = (a_context.collarAnchor - previousCollarAnchor).Dot(impulseDirection) / a_context.deltaTime;
         const auto bodyContribution = bodySpeed >= 0.0F ? bodySpeed : bodySpeed * _settings.yankOpposingWeight;
         const auto closingSpeed = std::max(handSpeed + bodyContribution - collarSpeed * _settings.yankLeashedWeight, 0.0F);
-        const auto impulseSpeed = closingSpeed * _settings.yankImpulseScale;
+
+        // Bent around the pivot rather than taken flat, so a half-hearted tug is softer
+        // than its speed and a hard one is harder. A flat scale could only move both ends
+        // together.
+        const auto shapedSpeed = closingSpeed > 0.0F ? std::min(_settings.yankSpeedPivot * std::pow(closingSpeed / _settings.yankSpeedPivot, _settings.yankSpeedCurve), kMaximumYankSpeed) : 0.0F;
+        const auto impulseSpeed = shapedSpeed * _settings.yankImpulseScale;
 
         a_state.yankCooldown = kYankCooldown;
-        SKSE::log::info("Leash yanked against {:08X}{}: hand {:.0f}, legs {:.0f}, theirs {:.0f}, closing {:.0f} units/s", a_context.leashed->GetFormID(),
-            a_context.leashedDown ? " (already down)" : "", handSpeed, bodySpeed, collarSpeed, closingSpeed);
+        SKSE::log::info("Leash yanked against {:08X}{}: hand {:.0f}, legs {:.0f}, theirs {:.0f}, closing {:.0f}, shaped {:.0f} units/s", a_context.leashed->GetFormID(),
+            a_context.leashedDown ? " (already down)" : "", handSpeed, bodySpeed, collarSpeed, closingSpeed, shapedSpeed);
         return {.direction = impulseDirection, .speed = impulseSpeed, .radius = _settings.yankImpulseRadius, .triggered = true};
     }
 

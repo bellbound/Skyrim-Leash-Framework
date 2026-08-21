@@ -15,13 +15,20 @@ namespace LeashFramework::VR {
         // Distance before maximum length at which the movement cap starts biting.
         float softZone{100.0F};
         // Hand speed relative to the body, in units per second, that counts as a yank.
-        // The only thing that decides whether one triggers, along with alignment.
-        float yankSpeed{280.0F};
+        // With alignment, the only thing deciding whether one triggers - and so whether
+        // the actor goes down at all, however little force the yank turns out to carry.
+        float yankSpeed{180.0F};
         // How closely the yank has to point away from the leashed actor, as a dot
         // product. 0.866 is 30 degrees.
         float yankAlignment{0.866F};
         // Multiplies the hand speed that the yank hands to the ragdoll.
         float yankImpulseScale{0.43F};
+        // Closing speed at which the response curve gives back exactly what it is given,
+        // in units per second. Measured yanks run about 400 to 600 here.
+        float yankSpeedPivot{500.0F};
+        // Shapes the response either side of the pivot. Above one, a slow yank lands
+        // softer than its speed and a fast one lands harder.
+        float yankSpeedCurve{1.7F};
         // How much of the yank is redirected along the rope rather than following the
         // hand. A taut rope can only pull along itself; one is fully physical.
         float yankRopeBias{0.28F};
