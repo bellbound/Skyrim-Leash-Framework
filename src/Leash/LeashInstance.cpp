@@ -189,7 +189,8 @@ namespace LeashFramework {
             .minLength = _definition.minLength,
             .maxLength = _definition.maxLength,
             .deltaTime = a_deltaTime,
-            .holderHandAnchor = VR::MovementClamp::IsVR() && !holderOwnsMesh && VR::IsHandHeldAnchor(_definition.anchor)};
+            .holderHandAnchor = VR::MovementClamp::IsVR() && !holderOwnsMesh && VR::IsHandHeldAnchor(_definition.anchor),
+            .leashedDown = VR::MovementClamp::IsVR() && (leashed->IsInRagdollState() || leashed->AsActorState()->GetKnockState() != RE::KNOCK_STATE_ENUM::kNormal)};
         // Always sampled, so a frame the recovery is not allowed to act on does not
         // leave a stale hand position to read a phantom yank out of.
         const auto yank = _vrController.UpdateYank(_vrState, vrContext);

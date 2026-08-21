@@ -123,27 +123,38 @@ namespace LeashFramework::VR {
             return {};
         }
 
-        auto motion = holderAnchor - previousAnchor;
-        const auto speed = motion.Unitize() / a_context.deltaTime;
+        auto direction = holderAnchor - previousAnchor;
+        const auto speed = direction.Unitize() / a_context.deltaTime;
         if (speed < _settings.yankSpeed) {
             return {};
         }
 
         auto away = a_context.holderAnchor - a_context.collarAnchor;
-        const auto distance = away.Unitize();
-        if (distance <= kDirectionEpsilon || motion.Dot(away) < _settings.yankAlignment) {
-            return {};
+        auto alignmentMotion = direction;
+        if (a_context.leashedDown) {
+            // An actor already on the floor is a different problem. The rope to their
+            // collar runs mostly vertical and carries no tension, so neither gate
+            // describes a drag: judge the pull along the ground and let it land however
+            // slack the leash is.
+            away.z = 0.0F;
+            alignmentMotion.z = 0.0F;
+            alignmentMotion.Unitize();
+        } else {
+            const auto tensionRange = std::max(a_context.maxLength - a_context.minLength, 1.0F);
+            const auto tension = std::clamp((away.Length() - a_context.minLength) / tensionRange, 0.0F, 1.0F);
+            if (tension < _settings.yankMinimumTension) {
+                return {};
+            }
         }
 
-        const auto tensionRange = std::max(a_context.maxLength - a_context.minLength, 1.0F);
-        const auto tension = std::clamp((distance - a_context.minLength) / tensionRange, 0.0F, 1.0F);
-        if (tension < _settings.yankMinimumTension) {
+        // Directly under the hand there is no direction to align against, so anything counts.
+        if (away.Unitize() > kDirectionEpsilon && alignmentMotion.Dot(away) < _settings.yankAlignment) {
             return {};
         }
 
         a_state.yankCooldown = kYankCooldown;
-        SKSE::log::info("Leash yanked at {:.0f} units/s against {:08X} at tension {:.2f}", speed, a_context.leashed->GetFormID(), tension);
-        return {.direction = motion, .speed = speed * _settings.yankImpulseScale, .triggered = true};
+        SKSE::log::info("Leash yanked at {:.0f} units/s against {:08X}{}", speed, a_context.leashed->GetFormID(), a_context.leashedDown ? " (already down)" : "");
+        return {.direction = direction, .speed = speed * _settings.yankImpulseScale, .triggered = true};
     }
 
     bool VRLeashController::UpdateLeashedPlayer(State& a_state, const Context& a_context) {

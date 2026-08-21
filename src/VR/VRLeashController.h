@@ -22,7 +22,7 @@ namespace LeashFramework::VR {
         // Rope tension, from minimum to maximum length, below which a yank does nothing.
         float yankMinimumTension{0.1F};
         // Multiplies the hand speed that the yank hands to the ragdoll.
-        float yankImpulseScale{1.0F};
+        float yankImpulseScale{0.33F};
         // 0 auto (the off hand), 1 left, 2 right.
         std::int32_t movementHand{};
     };
@@ -48,6 +48,7 @@ namespace LeashFramework::VR {
             float maxLength{};
             float deltaTime{};
             bool holderHandAnchor{};
+            bool leashedDown{};
         };
 
         [[nodiscard]] VRLeashSettings GetSettings() const noexcept { return _settings; }

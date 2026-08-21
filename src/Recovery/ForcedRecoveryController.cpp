@@ -329,11 +329,22 @@ namespace LeashFramework::Recovery {
         if (!IsEnabledFor(_settings, a_actor)) {
             return;
         }
-        if (!a_state.active && CanBeginRecovery(a_actor)) {
-            a_state = {};
-            a_state.active = true;
+        if (!a_state.active) {
+            if (CanBeginRecovery(a_actor)) {
+                a_state = {};
+                a_state.active = true;
+                a_state.forced = true;
+                SKSE::log::info("Started forced recovery for {:08X} from a leash yank", a_actor.GetFormID());
+            }
+        } else if (a_actor.AsActorState()->GetKnockState() == RE::KNOCK_STATE_ENUM::kGetUp) {
+            // Halfway back onto their feet their bones are keyframed, so an impulse has
+            // nothing to push. Knock them down again and let the shove land on a ragdoll.
+            a_state.mode = Mode::kRequestingRagdoll;
+            a_state.modeElapsed = 0.0F;
+            a_state.actionRetryDelay = 0.0F;
+            a_state.requestIssued = false;
             a_state.forced = true;
-            SKSE::log::info("Started forced recovery for {:08X} from a leash yank", a_actor.GetFormID());
+            SKSE::log::info("Knocking {:08X} back down for a leash yank", a_actor.GetFormID());
         }
         a_state.yankDirection = a_direction;
         a_state.yankSpeed = a_speed;
