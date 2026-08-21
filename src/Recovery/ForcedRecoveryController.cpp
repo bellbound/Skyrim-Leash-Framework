@@ -83,9 +83,14 @@ namespace LeashFramework::Recovery {
             return snapshot;
         }
 
-        // Accelerates every ragdoll body towards a_speed along a_direction, both in game
-        // units. Bodies already moving that fast are left alone.
-        void PushRagdoll(RE::Actor& a_actor, RE::NiPoint3 a_direction, float a_speed, float a_deltaTime) {
+        // Accelerates the ragdoll towards a_speed along a_direction, both in game units.
+        // Bodies already moving that fast are left alone.
+        //
+        // A_radius of zero reaches every body equally, which is a whole-actor shove: right
+        // for dragging a body along the ground behind you, wrong for a yank, where it just
+        // slides. A positive radius falls the shove off with distance from a_point, so the
+        // bodies at the collar take it and the rest follow on their constraints.
+        void PushRagdoll(RE::Actor& a_actor, RE::NiPoint3 a_direction, float a_speed, float a_deltaTime, const RE::NiPoint3& a_point = {}, float a_radius = 0.0F) {
             if (a_direction.Unitize() <= 0.001F || !std::isfinite(a_speed) || a_speed <= 0.0F) {
                 return;
             }
@@ -100,6 +105,8 @@ namespace LeashFramework::Recovery {
             const auto desiredSpeed = a_speed * worldScale;
             const auto maximumVelocityChange = kPullAcceleration * worldScale * std::min(a_deltaTime, kMaximumPhysicsStep);
             const RE::hkVector4 havokDirection{direction};
+            const RE::hkVector4 havokPoint{a_point * worldScale};
+            const auto radiusSquared = a_radius * worldScale * a_radius * worldScale;
             RE::BSWriteLockGuard worldLock{snapshot.world->worldLock};
             auto* havokWorld = snapshot.world->GetWorld1();
             if (!havokWorld) {
@@ -120,8 +127,14 @@ namespace LeashFramework::Recovery {
                     continue;
                 }
 
+                auto reach = 1.0F;
+                if (radiusSquared > 0.0F) {
+                    const auto distance = havokPoint.GetDistance3(body->motion.motionState.transform.translation);
+                    reach = radiusSquared / (radiusSquared + distance * distance);
+                }
+
                 const auto speedTowardHolder = body->motion.linearVelocity.Dot3(havokDirection);
-                const auto velocityChange = std::clamp(desiredSpeed - speedTowardHolder, 0.0F, maximumVelocityChange);
+                const auto velocityChange = std::clamp(desiredSpeed - speedTowardHolder, 0.0F, maximumVelocityChange) * reach;
                 if (velocityChange <= 0.0F) {
                     continue;
                 }
@@ -176,7 +189,7 @@ namespace LeashFramework::Recovery {
         const auto yankImpulseActive = a_state.yankImpulseTime > 0.0F;
         if (yankImpulseActive) {
             a_state.yankImpulseTime = std::max(a_state.yankImpulseTime - a_deltaTime, 0.0F);
-            PushRagdoll(a_actor, a_state.yankDirection, a_state.yankSpeed, a_deltaTime);
+            PushRagdoll(a_actor, a_state.yankDirection, a_state.yankSpeed, a_deltaTime, a_collarAnchor, a_state.yankImpulseRadius);
         }
 
         const auto distance = a_collarAnchor.GetDistance(a_anchor);
@@ -325,7 +338,7 @@ namespace LeashFramework::Recovery {
     // A yank stands in for the distance trigger: the actor is inside its leash, so
     // nothing but the forced flag will get it onto the floor. An actor already down,
     // getting up, or mid-recovery skips the state change and just takes another shove.
-    void ForcedRecoveryController::RequestYank(State& a_state, RE::Actor& a_actor, const RE::NiPoint3& a_direction, float a_speed) {
+    void ForcedRecoveryController::RequestYank(State& a_state, RE::Actor& a_actor, const RE::NiPoint3& a_direction, float a_speed, float a_radius) {
         if (!IsEnabledFor(_settings, a_actor)) {
             return;
         }
@@ -349,6 +362,7 @@ namespace LeashFramework::Recovery {
         a_state.yankDirection = a_direction;
         a_state.yankSpeed = a_speed;
         a_state.yankImpulseTime = kYankImpulseDuration;
+        a_state.yankImpulseRadius = a_radius;
     }
 
     bool ForcedRecoveryController::Release(State& a_state) {

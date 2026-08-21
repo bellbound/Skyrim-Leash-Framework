@@ -96,6 +96,9 @@ namespace LeashFramework::VR {
         a_settings.yankMinimumTension = std::isfinite(a_settings.yankMinimumTension) ? std::clamp(a_settings.yankMinimumTension, 0.0F, 1.0F) : defaults.yankMinimumTension;
         a_settings.yankImpulseScale = std::isfinite(a_settings.yankImpulseScale) ? std::max(a_settings.yankImpulseScale, 0.0F) : defaults.yankImpulseScale;
         a_settings.yankRopeBias = std::isfinite(a_settings.yankRopeBias) ? std::clamp(a_settings.yankRopeBias, 0.0F, 1.0F) : defaults.yankRopeBias;
+        a_settings.yankOpposingWeight = std::isfinite(a_settings.yankOpposingWeight) ? std::clamp(a_settings.yankOpposingWeight, 0.0F, 1.0F) : defaults.yankOpposingWeight;
+        a_settings.yankLeashedWeight = std::isfinite(a_settings.yankLeashedWeight) ? std::clamp(a_settings.yankLeashedWeight, 0.0F, 1.0F) : defaults.yankLeashedWeight;
+        a_settings.yankImpulseRadius = std::isfinite(a_settings.yankImpulseRadius) ? std::max(a_settings.yankImpulseRadius, 0.0F) : defaults.yankImpulseRadius;
         a_settings.movementHand = std::clamp(a_settings.movementHand, 0, 2);
         _settings = a_settings;
     }
@@ -118,15 +121,18 @@ namespace LeashFramework::VR {
         const auto holderAnchor = a_context.holderAnchor - player->GetPosition();
         const auto previousAnchor = a_state.lastHolderAnchor;
         const auto previousAnchorWorld = a_state.lastHolderAnchorWorld;
+        const auto previousCollarAnchor = a_state.lastCollarAnchor;
         const auto hadPrevious = a_state.hasLastHolderAnchor;
         a_state.lastHolderAnchor = holderAnchor;
         a_state.lastHolderAnchorWorld = a_context.holderAnchor;
+        a_state.lastCollarAnchor = a_context.collarAnchor;
         a_state.hasLastHolderAnchor = true;
         if (!hadPrevious || a_state.yankCooldown > 0.0F) {
             return {};
         }
 
-        auto handDirection = holderAnchor - previousAnchor;
+        const auto handMotion = holderAnchor - previousAnchor;
+        auto handDirection = handMotion;
         const auto speed = handDirection.Unitize() / a_context.deltaTime;
         if (speed < _settings.yankSpeed) {
             return {};
@@ -178,15 +184,23 @@ namespace LeashFramework::VR {
             }
         }
 
-        // Never weaker than the gesture alone: running the other way should not cancel a
-        // yank you made.
-        const auto worldSpeed = worldMotion.Dot(impulseDirection) / a_context.deltaTime;
-        const auto impulseSpeed = std::max(worldSpeed, speed) * _settings.yankImpulseScale;
+        // What lands is the closing speed along the impulse, taken apart so each half can
+        // be weighted. The legs help at full weight and fight at a fraction of it, so a
+        // run-in adds more than a mistimed step back takes away, with no cliff between
+        // them. The actor own travel is deducted under weight: one already moving the way
+        // the yank points has less to be given, but the player still counts for more.
+        const auto bodyMotion = worldMotion - handMotion;
+        const auto handSpeed = handMotion.Dot(impulseDirection) / a_context.deltaTime;
+        const auto bodySpeed = bodyMotion.Dot(impulseDirection) / a_context.deltaTime;
+        const auto collarSpeed = (a_context.collarAnchor - previousCollarAnchor).Dot(impulseDirection) / a_context.deltaTime;
+        const auto bodyContribution = bodySpeed >= 0.0F ? bodySpeed : bodySpeed * _settings.yankOpposingWeight;
+        const auto closingSpeed = std::max(handSpeed + bodyContribution - collarSpeed * _settings.yankLeashedWeight, 0.0F);
+        const auto impulseSpeed = closingSpeed * _settings.yankImpulseScale;
 
         a_state.yankCooldown = kYankCooldown;
-        SKSE::log::info("Leash yanked at {:.0f} units/s ({:.0f} through the world) against {:08X}{}", speed, worldSpeed, a_context.leashed->GetFormID(),
-            a_context.leashedDown ? " (already down)" : "");
-        return {.direction = impulseDirection, .speed = impulseSpeed, .triggered = true};
+        SKSE::log::info("Leash yanked against {:08X}{}: hand {:.0f}, legs {:.0f}, theirs {:.0f}, closing {:.0f} units/s", a_context.leashed->GetFormID(),
+            a_context.leashedDown ? " (already down)" : "", handSpeed, bodySpeed, collarSpeed, closingSpeed);
+        return {.direction = impulseDirection, .speed = impulseSpeed, .radius = _settings.yankImpulseRadius, .triggered = true};
     }
 
     bool VRLeashController::UpdateLeashedPlayer(State& a_state, const Context& a_context) {

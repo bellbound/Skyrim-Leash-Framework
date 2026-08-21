@@ -26,6 +26,16 @@ namespace LeashFramework::VR {
         // How much of the yank is redirected along the rope rather than following the
         // hand. A taut rope can only pull along itself; one is fully physical.
         float yankRopeBias{0.4F};
+        // How much movement fighting the yank counts against it, against one for movement
+        // helping it. Below one so a mistimed step cannot cancel a real yank.
+        float yankOpposingWeight{0.35F};
+        // How much of the leashed actor own movement is deducted, so one keeping pace with
+        // the player is not catapulted. Below one so player movement counts for more.
+        float yankLeashedWeight{0.75F};
+        // Radius around the collar over which the yank falls off, in game units. Zero
+        // shoves every ragdoll body alike, which slides the whole actor; a small radius
+        // tugs the collar and lets the rest follow on its constraints.
+        float yankImpulseRadius{30.0F};
         // 0 auto (the off hand), 1 left, 2 right.
         std::int32_t movementHand{};
     };
@@ -40,6 +50,7 @@ namespace LeashFramework::VR {
             // against, and in the world, which is what it actually hits the ragdoll with.
             RE::NiPoint3 lastHolderAnchor;
             RE::NiPoint3 lastHolderAnchorWorld;
+            RE::NiPoint3 lastCollarAnchor;
             float yankCooldown{};
             bool hasLastHolderAnchor{};
             bool holdingHolder{};
@@ -64,6 +75,7 @@ namespace LeashFramework::VR {
             // The hand motion bent towards the rope, and its speed in game units per second.
             RE::NiPoint3 direction;
             float speed{};
+            float radius{};
             bool triggered{};
         };
 
