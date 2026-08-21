@@ -41,6 +41,35 @@ namespace LeashFramework::VR {
             return false;
         }
 
+        void PushSpeedSample(VRLeashController::State& a_state, float a_speed, float a_deltaTime) {
+            a_state.speedHistory[a_state.historyIndex] = a_speed;
+            a_state.frameTimes[a_state.historyIndex] = a_deltaTime;
+            a_state.historyIndex = (a_state.historyIndex + 1) % VRLeashController::kSpeedHistory;
+            a_state.historyCount = std::min(a_state.historyCount + 1, VRLeashController::kSpeedHistory);
+        }
+
+        // Mean acceleration over the most recent a_window seconds, in units per second
+        // squared. A window of zero gives the last frame alone.
+        [[nodiscard]] float AccelerationOver(const VRLeashController::State& a_state, float a_window) {
+            if (a_state.historyCount < 2) {
+                return 0.0F;
+            }
+            constexpr auto kHistory = VRLeashController::kSpeedHistory;
+            auto index = (a_state.historyIndex + kHistory - 1) % kHistory;
+            const auto currentSpeed = a_state.speedHistory[index];
+            auto elapsed = 0.0F;
+            auto earliest = currentSpeed;
+            for (std::size_t step = 1; step < a_state.historyCount; ++step) {
+                elapsed += a_state.frameTimes[index];
+                index = (index + kHistory - 1) % kHistory;
+                earliest = a_state.speedHistory[index];
+                if (elapsed >= a_window) {
+                    break;
+                }
+            }
+            return elapsed > 0.0F ? (currentSpeed - earliest) / elapsed : 0.0F;
+        }
+
         [[nodiscard]] bool CanHold(const RE::Actor& a_actor) {
             const auto* actorState = a_actor.AsActorState();
             return !a_actor.IsDead(false) && !a_actor.IsInRagdollState() && !actorState->IsUnconscious() && actorState->GetLifeState() != RE::ACTOR_LIFE_STATE::kRestrained &&
@@ -132,8 +161,9 @@ namespace LeashFramework::VR {
         a_state.lastHolderAnchorWorld = a_context.holderAnchor;
         a_state.lastCollarAnchor = a_context.collarAnchor;
         a_state.hasLastHolderAnchor = true;
-        if (!hadPrevious || a_state.yankCooldown > 0.0F) {
+        if (!hadPrevious) {
             a_state.yankTravel = 0.0F;
+            a_state.yankFastTime = 0.0F;
             return {};
         }
 
@@ -141,14 +171,25 @@ namespace LeashFramework::VR {
         auto handDirection = handMotion;
         const auto travelled = handDirection.Unitize();
         const auto speed = travelled / a_context.deltaTime;
+        // Sampled before any of the gates, so the run-up to a yank is on record even for
+        // the frames that were too slow to count towards one.
+        PushSpeedSample(a_state, speed, a_context.deltaTime);
+
+        if (a_state.yankCooldown > 0.0F) {
+            a_state.yankTravel = 0.0F;
+            a_state.yankFastTime = 0.0F;
+            return {};
+        }
         if (speed < _settings.yankSpeed) {
             a_state.yankTravel = 0.0F;
+            a_state.yankFastTime = 0.0F;
             return {};
         }
 
         // Distance covered while the hand has stayed fast, so a lone spiking frame - a
         // tracking glitch, a snapped-back controller - cannot pass for a yank on its own.
         a_state.yankTravel += travelled;
+        a_state.yankFastTime += a_context.deltaTime;
         if (a_state.yankTravel < _settings.yankMinimumTravel) {
             return {};
         }
@@ -223,7 +264,14 @@ namespace LeashFramework::VR {
             finalSpeed *= _settings.yankGetUpBoost;
         }
 
+        // Nothing gates on acceleration yet. Logged over several windows so the shape of
+        // a real yank can be read off the data before a threshold is chosen.
+        SKSE::log::info("Yank run-up for {:08X}: speed {:.0f} u/s over {:.0f}ms and {:.1f} units, accel 1f {:.0f}, 33ms {:.0f}, 50ms {:.0f}, 100ms {:.0f}, 200ms {:.0f} u/s2",
+            a_context.leashed->GetFormID(), speed, a_state.yankFastTime * 1000.0F, a_state.yankTravel, AccelerationOver(a_state, 0.0F), AccelerationOver(a_state, 0.033F),
+            AccelerationOver(a_state, 0.05F), AccelerationOver(a_state, 0.1F), AccelerationOver(a_state, 0.2F));
+
         a_state.yankTravel = 0.0F;
+        a_state.yankFastTime = 0.0F;
         a_state.yankCooldown = kYankCooldown;
         SKSE::log::info("Leash yanked against {:08X}{}: hand {:.0f}, legs {:.0f}, theirs {:.0f}, closing {:.0f}, shaped {:.0f}, impulse {:.0f} units/s", a_context.leashed->GetFormID(),
             a_context.leashedGettingUp ? " (getting up)" : (a_context.leashedDown ? " (already down)" : ""), handSpeed, bodySpeed, collarSpeed, closingSpeed, shapedSpeed, finalSpeed);

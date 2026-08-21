@@ -1,5 +1,8 @@
 #pragma once
 
+#include <array>
+#include <cstddef>
+
 #include "../Leash/LeashDefinition.h"
 #include "../PCH.h"
 
@@ -19,9 +22,10 @@ namespace LeashFramework::VR {
         // the actor goes down at all, however little force the yank turns out to carry.
         float yankSpeed{180.0F};
         // Distance the hand has to cover while above that speed, in game units, before a
-        // yank counts. A single spiking frame carries only a couple of units, so this is
-        // what separates a gesture from a glitch.
-        float yankMinimumTravel{15.0F};
+        // yank counts - about 15cm at 70 units to the metre. A single spiking frame
+        // carries only a couple of units, so this is what separates a gesture from a
+        // glitch.
+        float yankMinimumTravel{10.5F};
         // How closely the yank has to point away from the leashed actor, as a dot
         // product. 0.866 is 30 degrees.
         float yankAlignment{0.866F};
@@ -60,13 +64,24 @@ namespace LeashFramework::VR {
     // Every entry point is a no-op outside VR.
     class VRLeashController {
     public:
+        // Roughly a third of a second of frames, which is longer than any window the yank
+        // start is measured over.
+        static constexpr std::size_t kSpeedHistory = 32;
+
         struct State {
             // The leash end relative to the body, which is what a yank gesture is measured
             // against, and in the world, which is what it actually hits the ragdoll with.
             RE::NiPoint3 lastHolderAnchor;
             RE::NiPoint3 lastHolderAnchorWorld;
             RE::NiPoint3 lastCollarAnchor;
+            // Hand speed and frame length for the last few frames, so the run-up to a yank
+            // can be measured after the fact.
+            std::array<float, kSpeedHistory> speedHistory{};
+            std::array<float, kSpeedHistory> frameTimes{};
+            std::size_t historyIndex{};
+            std::size_t historyCount{};
             float yankTravel{};
+            float yankFastTime{};
             float yankCooldown{};
             bool hasLastHolderAnchor{};
             bool holdingHolder{};
