@@ -43,14 +43,10 @@ namespace LeashFramework::Recovery {
             RE::NiPoint3 yankDirection;
             float yankSpeed{};
             float yankImpulseTime{};
-            // The rope is pinned to the length it had when the yank landed for as long as
-            // the actor stays down, so they cannot slide out on it.
-            float yankHoldLength{};
-            bool yankHoldActive{};
         };
 
         [[nodiscard]] bool Update(State& a_state, RE::Actor& a_actor, const RE::NiPoint3& a_collarAnchor, const RE::NiPoint3& a_anchor, const RE::NiPoint3& a_source, float a_maxLength, float a_deltaTime);
-        void RequestYank(State& a_state, RE::Actor& a_actor, const RE::NiPoint3& a_direction, float a_speed, float a_holdLength);
+        void RequestYank(State& a_state, RE::Actor& a_actor, const RE::NiPoint3& a_direction, float a_speed);
         bool Release(State& a_state);
         void BeginRecovery(State& a_state);
         void BeginCooldown(State& a_state);

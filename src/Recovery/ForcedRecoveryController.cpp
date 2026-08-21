@@ -129,17 +129,6 @@ namespace LeashFramework::Recovery {
             }
         }
 
-        // Firms the rope up as it stretches past a_length rather than snatching at it:
-        // no minimum speed, so a hair over the limit is a hair of a pull.
-        void HoldRagdollLeash(RE::Actor& a_actor, const RE::NiPoint3& a_collarAnchor, const RE::NiPoint3& a_holderAnchor, float a_length, float a_deltaTime) {
-            const auto direction = a_holderAnchor - a_collarAnchor;
-            const auto excess = direction.Length() - a_length;
-            if (excess <= 0.0F) {
-                return;
-            }
-            PushRagdoll(a_actor, direction, std::min(excess * kPullSpeedPerUnit, kMaximumPullSpeed), a_deltaTime);
-        }
-
         void PullRagdoll(RE::Actor& a_actor, const RE::NiPoint3& a_collarAnchor, const RE::NiPoint3& a_holderAnchor, float a_maxLength, float a_deltaTime) {
             const auto direction = a_holderAnchor - a_collarAnchor;
             const auto distance = direction.Length();
@@ -188,16 +177,6 @@ namespace LeashFramework::Recovery {
         if (yankImpulseActive) {
             a_state.yankImpulseTime = std::max(a_state.yankImpulseTime - a_deltaTime, 0.0F);
             PushRagdoll(a_actor, a_state.yankDirection, a_state.yankSpeed, a_deltaTime);
-        }
-
-        if (a_state.yankHoldActive) {
-            // Released the moment they start getting up, so the hold never fights them
-            // back onto their feet.
-            if (!a_actor.IsInRagdollState() || a_actor.AsActorState()->GetKnockState() == RE::KNOCK_STATE_ENUM::kGetUp) {
-                a_state.yankHoldActive = false;
-            } else if (!yankImpulseActive) {
-                HoldRagdollLeash(a_actor, a_collarAnchor, a_anchor, a_state.yankHoldLength, a_deltaTime);
-            }
         }
 
         const auto distance = a_collarAnchor.GetDistance(a_anchor);
@@ -346,7 +325,7 @@ namespace LeashFramework::Recovery {
     // A yank stands in for the distance trigger: the actor is inside its leash, so
     // nothing but the forced flag will get it onto the floor. An actor already down,
     // getting up, or mid-recovery skips the state change and just takes another shove.
-    void ForcedRecoveryController::RequestYank(State& a_state, RE::Actor& a_actor, const RE::NiPoint3& a_direction, float a_speed, float a_holdLength) {
+    void ForcedRecoveryController::RequestYank(State& a_state, RE::Actor& a_actor, const RE::NiPoint3& a_direction, float a_speed) {
         if (!IsEnabledFor(_settings, a_actor)) {
             return;
         }
@@ -370,8 +349,6 @@ namespace LeashFramework::Recovery {
         a_state.yankDirection = a_direction;
         a_state.yankSpeed = a_speed;
         a_state.yankImpulseTime = kYankImpulseDuration;
-        a_state.yankHoldLength = a_holdLength;
-        a_state.yankHoldActive = true;
     }
 
     bool ForcedRecoveryController::Release(State& a_state) {

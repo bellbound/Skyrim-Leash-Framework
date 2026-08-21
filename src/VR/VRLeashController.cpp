@@ -117,8 +117,10 @@ namespace LeashFramework::VR {
         // hand movement.
         const auto holderAnchor = a_context.holderAnchor - player->GetPosition();
         const auto previousAnchor = a_state.lastHolderAnchor;
+        const auto previousAnchorWorld = a_state.lastHolderAnchorWorld;
         const auto hadPrevious = a_state.hasLastHolderAnchor;
         a_state.lastHolderAnchor = holderAnchor;
+        a_state.lastHolderAnchorWorld = a_context.holderAnchor;
         a_state.hasLastHolderAnchor = true;
         if (!hadPrevious || a_state.yankCooldown > 0.0F) {
             return {};
@@ -156,20 +158,35 @@ namespace LeashFramework::VR {
             return {};
         }
 
+        // The gesture is what gets detected, but what lands is the hand travelling
+        // through the world, so running the yank in puts the legs behind it in both
+        // direction and speed.
+        const auto worldMotion = a_context.holderAnchor - previousAnchorWorld;
+        auto worldDirection = worldMotion;
+        if (worldDirection.Unitize() <= kDirectionEpsilon) {
+            worldDirection = handDirection;
+        }
+
         // A rope only pulls along itself, so part of the motion arrives as a tug towards
         // the player whichever way the hand went. Without this, yanking straight up over
         // a floored actor lifts them and drags them nowhere.
-        auto impulseDirection = handDirection;
+        auto impulseDirection = worldDirection;
         if (auto ropeDirection = rope; ropeDirection.Unitize() > kDirectionEpsilon) {
-            impulseDirection = handDirection * (1.0F - _settings.yankRopeBias) + ropeDirection * _settings.yankRopeBias;
+            impulseDirection = worldDirection * (1.0F - _settings.yankRopeBias) + ropeDirection * _settings.yankRopeBias;
             if (impulseDirection.Unitize() <= kDirectionEpsilon) {
                 impulseDirection = ropeDirection;
             }
         }
 
+        // Never weaker than the gesture alone: running the other way should not cancel a
+        // yank you made.
+        const auto worldSpeed = worldMotion.Dot(impulseDirection) / a_context.deltaTime;
+        const auto impulseSpeed = std::max(worldSpeed, speed) * _settings.yankImpulseScale;
+
         a_state.yankCooldown = kYankCooldown;
-        SKSE::log::info("Leash yanked at {:.0f} units/s against {:08X}{}", speed, a_context.leashed->GetFormID(), a_context.leashedDown ? " (already down)" : "");
-        return {.direction = impulseDirection, .speed = speed * _settings.yankImpulseScale, .holdLength = std::max(ropeLength, a_context.minLength), .triggered = true};
+        SKSE::log::info("Leash yanked at {:.0f} units/s ({:.0f} through the world) against {:08X}{}", speed, worldSpeed, a_context.leashed->GetFormID(),
+            a_context.leashedDown ? " (already down)" : "");
+        return {.direction = impulseDirection, .speed = impulseSpeed, .triggered = true};
     }
 
     bool VRLeashController::UpdateLeashedPlayer(State& a_state, const Context& a_context) {
