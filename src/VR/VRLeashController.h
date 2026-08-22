@@ -93,6 +93,9 @@ namespace LeashFramework::VR {
             // can be measured after the fact.
             std::array<float, kSpeedHistory> speedHistory{};
             std::array<float, kSpeedHistory> frameTimes{};
+            // Where the collar went each frame. Kept as displacement rather than speed
+            // because the axis it matters along is not known until the yank resolves.
+            std::array<RE::NiPoint3, kSpeedHistory> collarMotion{};
             std::size_t historyIndex{};
             std::size_t historyCount{};
             float yankTravel{};

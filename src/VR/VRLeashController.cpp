@@ -17,6 +17,8 @@ namespace LeashFramework::VR {
         constexpr float kYankCooldown = 0.4F;
         constexpr float kDirectionEpsilon = 0.001F;
         constexpr float kAccelerationWindow = 0.033F;
+        constexpr float kCollarTrackShort = 0.05F;
+        constexpr float kCollarTrackLong = 0.15F;
         // Never longer than the cooldown, so a drag cannot outlive the window that
         // stops it being read as a new yank.
         constexpr float kYankSustainDuration = kYankCooldown;
@@ -45,9 +47,10 @@ namespace LeashFramework::VR {
             return false;
         }
 
-        void PushSpeedSample(VRLeashController::State& a_state, float a_speed, float a_deltaTime) {
+        void PushSpeedSample(VRLeashController::State& a_state, float a_speed, const RE::NiPoint3& a_collarMotion, float a_deltaTime) {
             a_state.speedHistory[a_state.historyIndex] = a_speed;
             a_state.frameTimes[a_state.historyIndex] = a_deltaTime;
+            a_state.collarMotion[a_state.historyIndex] = a_collarMotion;
             a_state.historyIndex = (a_state.historyIndex + 1) % VRLeashController::kSpeedHistory;
             a_state.historyCount = std::min(a_state.historyCount + 1, VRLeashController::kSpeedHistory);
         }
@@ -72,6 +75,70 @@ namespace LeashFramework::VR {
                 }
             }
             return elapsed > 0.0F ? (currentSpeed - earliest) / elapsed : 0.0F;
+        }
+
+        struct CollarTrack {
+            float instant{};   // the single frame the deduction is actually taken from
+            float mean{};      // what that frame would read if it were smoothed
+            float peak{};
+            float trough{};
+            float deviation{};  // rms spread about the mean: how far a frame typically sits from it
+            float chop{};       // mean change between neighbouring frames: noise rather than motion
+            float window{};
+            std::size_t frames{};
+        };
+
+        // The collar rides a bone, so a one-frame difference of its position carries
+        // animation and ragdoll jitter as well as travel. Walked back over a window and
+        // projected onto the axis the yank landed along, which is the only direction the
+        // deduction cares about.
+        [[nodiscard]] CollarTrack MeasureCollarTrack(const VRLeashController::State& a_state, const RE::NiPoint3& a_axis, float a_window) {
+            CollarTrack track{};
+            if (a_state.historyCount == 0) {
+                return track;
+            }
+            constexpr auto kHistory = VRLeashController::kSpeedHistory;
+            std::array<float, kHistory> samples{};
+            auto index = (a_state.historyIndex + kHistory - 1) % kHistory;
+            for (std::size_t step = 0; step < a_state.historyCount; ++step) {
+                const auto frameTime = a_state.frameTimes[index];
+                if (frameTime <= 0.0F) {
+                    break;
+                }
+                samples[track.frames++] = a_state.collarMotion[index].Dot(a_axis) / frameTime;
+                track.window += frameTime;
+                index = (index + kHistory - 1) % kHistory;
+                if (track.window >= a_window) {
+                    break;
+                }
+            }
+            if (track.frames == 0) {
+                return track;
+            }
+
+            track.instant = samples[0];
+            track.peak = samples[0];
+            track.trough = samples[0];
+            auto total = 0.0F;
+            for (std::size_t i = 0; i < track.frames; ++i) {
+                total += samples[i];
+                track.peak = std::max(track.peak, samples[i]);
+                track.trough = std::min(track.trough, samples[i]);
+                if (i > 0) {
+                    track.chop += std::abs(samples[i] - samples[i - 1]);
+                }
+            }
+            track.mean = total / static_cast<float>(track.frames);
+            auto squared = 0.0F;
+            for (std::size_t i = 0; i < track.frames; ++i) {
+                const auto difference = samples[i] - track.mean;
+                squared += difference * difference;
+            }
+            track.deviation = std::sqrt(squared / static_cast<float>(track.frames));
+            if (track.frames > 1) {
+                track.chop /= static_cast<float>(track.frames - 1);
+            }
+            return track;
         }
 
         [[nodiscard]] bool CanHold(const RE::Actor& a_actor) {
@@ -181,7 +248,7 @@ namespace LeashFramework::VR {
         const auto speed = travelled / a_context.deltaTime;
         // Sampled before any of the gates, so the run-up to a yank is on record even for
         // the frames that were too slow to count towards one.
-        PushSpeedSample(a_state, speed, a_context.deltaTime);
+        PushSpeedSample(a_state, speed, a_context.collarAnchor - previousCollarAnchor, a_context.deltaTime);
 
         // The hit has landed and the hand is still going, so keep feeding it rather than
         // letting one frame decide the whole pull. Sits inside the cooldown, which is what
@@ -255,6 +322,16 @@ namespace LeashFramework::VR {
 
         SKSE::log::info("Yank run-up for {:08X}: speed {:.0f} u/s over {:.0f}ms and {:.1f} units, accel {:.0f} u/s2", a_context.leashed->GetFormID(), speed,
             a_state.yankFastTime * 1000.0F, a_state.yankTravel, AccelerationOver(a_state, kAccelerationWindow));
+
+        // Nothing smooths the deduction yet. Logged so it can be seen whether the single
+        // frame it is taken from is representative of where the collar was actually going,
+        // or whether bone jitter is deciding a slice of the impulse.
+        const auto shortTrack = MeasureCollarTrack(a_state, yank.direction, kCollarTrackShort);
+        const auto longTrack = MeasureCollarTrack(a_state, yank.direction, kCollarTrackLong);
+        SKSE::log::info(
+            "Collar track for {:08X} along the yank: now {:.0f}, mean {:.0f} over {:.0f}ms, {:.0f} over {:.0f}ms ({} frames), peak {:.0f}, low {:.0f}, rms {:.0f}, chop {:.0f} u/s; deduction {:.0f} -> {:.0f}",
+            a_context.leashed->GetFormID(), longTrack.instant, shortTrack.mean, shortTrack.window * 1000.0F, longTrack.mean, longTrack.window * 1000.0F, longTrack.frames, longTrack.peak,
+            longTrack.trough, longTrack.deviation, longTrack.chop, longTrack.instant * _settings.yankLeashedWeight, longTrack.mean * _settings.yankLeashedWeight);
 
         a_state.yankTravel = 0.0F;
         a_state.yankFastTime = 0.0F;
