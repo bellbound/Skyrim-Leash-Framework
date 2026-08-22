@@ -29,6 +29,8 @@ namespace LeashFramework::VR {
         // Ceiling on how fast the hand can be gaining speed, averaged over a third of a
         // frame at 90Hz. A player position jump reads as the hand crossing the room in one
         // frame; measured yanks stay under 10k while those jumps sit above 23k.
+        // Quoted at 60fps and scaled to the frame time it is measured over, because both
+        // the jump and the tracking noise it is separating from read as 1/dt.
         float yankMaximumAcceleration{15000.0F};
         // Impulse below which the yank is dropped instead of being delivered. A tug too
         // weak to move them should not floor them either.

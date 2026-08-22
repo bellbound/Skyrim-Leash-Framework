@@ -17,6 +17,7 @@ namespace LeashFramework::VR {
         constexpr float kYankCooldown = 0.4F;
         constexpr float kDirectionEpsilon = 0.001F;
         constexpr float kAccelerationWindow = 0.033F;
+        constexpr float kReferenceFrameTime = 1.0F / 60.0F;
         constexpr float kCollarTrackShort = 0.05F;
         constexpr float kCollarTrackLong = 0.15F;
         // Never longer than the cooldown, so a drag cannot outlive the window that
@@ -56,26 +57,36 @@ namespace LeashFramework::VR {
             a_state.historyCount = std::min(a_state.historyCount + 1, VRLeashController::kSpeedHistory);
         }
 
+        struct Acceleration {
+            float value{};
+            float elapsed{};
+            std::size_t frames{};
+        };
+
         // Mean acceleration over the most recent a_window seconds, in units per second
-        // squared. A window of zero gives the last frame alone.
-        [[nodiscard]] float AccelerationOver(const VRLeashController::State& a_state, float a_window) {
+        // squared. A window of zero gives the last frame alone. The frames it actually
+        // covered come back with it, because the ceiling it is judged against depends on
+        // how long they were.
+        [[nodiscard]] Acceleration AccelerationOver(const VRLeashController::State& a_state, float a_window) {
             if (a_state.historyCount < 2) {
-                return 0.0F;
+                return {};
             }
             constexpr auto kHistory = VRLeashController::kSpeedHistory;
             auto index = (a_state.historyIndex + kHistory - 1) % kHistory;
             const auto currentSpeed = a_state.speedHistory[index];
             auto elapsed = 0.0F;
             auto earliest = currentSpeed;
+            std::size_t frames = 0;
             for (std::size_t step = 1; step < a_state.historyCount; ++step) {
                 elapsed += a_state.frameTimes[index];
+                ++frames;
                 index = (index + kHistory - 1) % kHistory;
                 earliest = a_state.speedHistory[index];
                 if (elapsed >= a_window) {
                     break;
                 }
             }
-            return elapsed > 0.0F ? (currentSpeed - earliest) / elapsed : 0.0F;
+            return {.value = elapsed > 0.0F ? (currentSpeed - earliest) / elapsed : 0.0F, .elapsed = elapsed, .frames = frames};
         }
 
         struct CollarTrack {
@@ -337,9 +348,18 @@ namespace LeashFramework::VR {
         // a still hand, which the body-relative gesture reads as an enormous one-frame yank
         // and which clears the travel gate in that single frame. Measured against real
         // yanks the two do not overlap, so this costs nothing real.
-        if (const auto acceleration = AccelerationOver(a_state, kAccelerationWindow); acceleration > _settings.yankMaximumAcceleration) {
-            SKSE::log::info("Yank against {:08X} dropped: {:.0f} u/s in {:.0f}ms is {:.0f} u/s2, past the {:.0f} ceiling", a_context.leashed->GetFormID(), speed,
-                a_state.yankFastTime * 1000.0F, acceleration, _settings.yankMaximumAcceleration);
+        // A jump covers a fixed distance in one frame, so the speed it reads scales as
+        // 1/dt, and so does the tracking noise it has to be told apart from. The real
+        // acceleration of a real yank does neither. A ceiling fixed in absolute terms
+        // therefore only holds at the frame rate it was measured at - at 90Hz it would sit
+        // below the worst honest yank and reject the lot. Scaled to the frames it was
+        // actually taken over: unchanged at 60, correct elsewhere.
+        const auto acceleration = AccelerationOver(a_state, kAccelerationWindow);
+        const auto frameTime = acceleration.frames > 0 ? acceleration.elapsed / static_cast<float>(acceleration.frames) : a_context.deltaTime;
+        const auto ceiling = _settings.yankMaximumAcceleration * (kReferenceFrameTime / std::max(frameTime, 0.001F));
+        if (acceleration.value > ceiling) {
+            SKSE::log::info("Yank against {:08X} dropped: {:.0f} u/s in {:.0f}ms is {:.0f} u/s2, past the {:.0f} ceiling for {:.1f}ms frames", a_context.leashed->GetFormID(), speed,
+                a_state.yankFastTime * 1000.0F, acceleration.value, ceiling, frameTime * 1000.0F);
             a_state.yankTravel = 0.0F;
             a_state.yankFastTime = 0.0F;
             return {};
@@ -357,7 +377,7 @@ namespace LeashFramework::VR {
         }
 
         SKSE::log::info("Yank run-up for {:08X}: speed {:.0f} u/s over {:.0f}ms and {:.1f} units, accel {:.0f} u/s2", a_context.leashed->GetFormID(), speed,
-            a_state.yankFastTime * 1000.0F, a_state.yankTravel, AccelerationOver(a_state, kAccelerationWindow));
+            a_state.yankFastTime * 1000.0F, a_state.yankTravel, acceleration.value);
         SKSE::log::info("Hand for {:08X}: one frame {:.0f}, over 33ms {:.0f}, over 50ms {:.0f}, over 100ms {:.0f} u/s", a_context.leashed->GetFormID(), speed,
             MeanHandSpeed(a_state, 0.033F), MeanHandSpeed(a_state, 0.05F), MeanHandSpeed(a_state, 0.1F));
 
