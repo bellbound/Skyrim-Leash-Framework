@@ -18,6 +18,7 @@ namespace LeashFramework::VR {
         constexpr float kDirectionEpsilon = 0.001F;
         constexpr float kAccelerationWindow = 0.033F;
         constexpr float kReferenceFrameTime = 1.0F / 60.0F;
+        constexpr float kHandSpeedWindow = 0.033F;
         constexpr float kCollarTrackShort = 0.05F;
         constexpr float kCollarTrackLong = 0.15F;
         // Never longer than the cooldown, so a drag cannot outlive the window that
@@ -296,6 +297,10 @@ namespace LeashFramework::VR {
         // Sampled before any of the gates, so the run-up to a yank is on record even for
         // the frames that were too slow to count towards one.
         PushSpeedSample(a_state, speed, handMotion, a_context.collarAnchor - previousCollarAnchor, a_context.deltaTime);
+        // The history keeps the raw per-frame figure, because the acceleration gate needs
+        // to see the single-frame spike a position jump makes. The gates below use the
+        // windowed speed, which is the same number at any frame rate.
+        const auto windowedSpeed = MeanHandSpeed(a_state, kHandSpeedWindow);
 
         // The hit has landed and the hand is still going, so keep feeding it rather than
         // letting one frame decide the whole pull. Sits inside the cooldown, which is what
@@ -305,7 +310,7 @@ namespace LeashFramework::VR {
             a_state.yankFastTime = 0.0F;
             a_state.yankSustainTime = std::max(a_state.yankSustainTime - a_context.deltaTime, 0.0F);
             Yank drag{};
-            if (speed >= _settings.yankSustainSpeed) {
+            if (windowedSpeed >= _settings.yankSustainSpeed) {
                 a_state.yankSustainElapsed += a_context.deltaTime;
                 drag = EvaluateYank(a_state, a_context, handMotion, handDirection, previousAnchorWorld, _settings.yankSustainScale, false);
             } else {
@@ -330,7 +335,7 @@ namespace LeashFramework::VR {
             a_state.yankSustainElapsed = 0.0F;
             return {};
         }
-        if (speed < _settings.yankSpeed) {
+        if (windowedSpeed < _settings.yankSpeed) {
             a_state.yankTravel = 0.0F;
             a_state.yankFastTime = 0.0F;
             return {};
@@ -378,8 +383,8 @@ namespace LeashFramework::VR {
 
         SKSE::log::info("Yank run-up for {:08X}: speed {:.0f} u/s over {:.0f}ms and {:.1f} units, accel {:.0f} u/s2", a_context.leashed->GetFormID(), speed,
             a_state.yankFastTime * 1000.0F, a_state.yankTravel, acceleration.value);
-        SKSE::log::info("Hand for {:08X}: one frame {:.0f}, over 33ms {:.0f}, over 50ms {:.0f}, over 100ms {:.0f} u/s", a_context.leashed->GetFormID(), speed,
-            MeanHandSpeed(a_state, 0.033F), MeanHandSpeed(a_state, 0.05F), MeanHandSpeed(a_state, 0.1F));
+        SKSE::log::info("Hand for {:08X}: one frame {:.0f}, gated on {:.0f} over 33ms, 50ms {:.0f}, 100ms {:.0f} u/s", a_context.leashed->GetFormID(), speed, windowedSpeed,
+            MeanHandSpeed(a_state, 0.05F), MeanHandSpeed(a_state, 0.1F));
 
         // Nothing smooths the deduction yet. Logged so it can be seen whether the single
         // frame it is taken from is representative of where the collar was actually going,

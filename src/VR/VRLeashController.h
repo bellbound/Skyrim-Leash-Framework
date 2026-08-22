@@ -20,7 +20,11 @@ namespace LeashFramework::VR {
         // Hand speed relative to the body, in units per second, that counts as a yank.
         // With alignment, the only thing deciding whether one triggers - and so whether
         // the actor goes down at all, however little force the yank turns out to carry.
-        float yankSpeed{230.0F};
+        // Taken over kHandSpeedWindow of real time, not one frame, so the tracking noise
+        // that inflates a single-frame reading at high frame rates never enters it. About
+        // 10% below the old single-frame figure of 230, which is roughly what the noise
+        // was worth at 60fps - provisional until the logged comparison pins it down.
+        float yankSpeed{210.0F};
         // Distance the hand has to cover while above that speed, in game units, before a
         // yank counts - about 15cm at 70 units to the metre. A single spiking frame
         // carries only a couple of units, so this is what separates a gesture from a
@@ -42,7 +46,7 @@ namespace LeashFramework::VR {
         float yankSustainScale{0.22F};
         // Hand speed the drag needs to stay alive. Lower than the bar to start a yank:
         // easier to keep one going than to begin one.
-        float yankSustainSpeed{120.0F};
+        float yankSustainSpeed{110.0F};
         // Real time, not frames, that the leashed actor own travel is averaged over before
         // being deducted. One frame of a bone position carries ragdoll thrash as well as
         // travel, and 15% of yanks read it with the wrong sign outright.
