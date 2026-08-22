@@ -41,6 +41,10 @@ namespace LeashFramework::VR {
         // Hand speed the drag needs to stay alive. Lower than the bar to start a yank:
         // easier to keep one going than to begin one.
         float yankSustainSpeed{120.0F};
+        // Real time, not frames, that the leashed actor own travel is averaged over before
+        // being deducted. One frame of a bone position carries ragdoll thrash as well as
+        // travel, and 15% of yanks read it with the wrong sign outright.
+        float yankCollarWindow{0.05F};
         // How closely the yank has to point away from the leashed actor, as a dot
         // product. 0.866 is 30 degrees.
         float yankAlignment{0.866F};
@@ -96,6 +100,8 @@ namespace LeashFramework::VR {
             // Where the collar went each frame. Kept as displacement rather than speed
             // because the axis it matters along is not known until the yank resolves.
             std::array<RE::NiPoint3, kSpeedHistory> collarMotion{};
+            // The hand the same way. Only measured for now, not acted on.
+            std::array<RE::NiPoint3, kSpeedHistory> handMotion{};
             std::size_t historyIndex{};
             std::size_t historyCount{};
             float yankTravel{};
@@ -137,8 +143,8 @@ namespace LeashFramework::VR {
         [[nodiscard]] Yank UpdateYank(State& a_state, const Context& a_context);
         // Shared by the hit and the drag frames: the same rope bend, alignment gate and
         // closing speed, differing only in what the shaped speed is scaled by.
-        [[nodiscard]] Yank EvaluateYank(const Context& a_context, const RE::NiPoint3& a_handMotion, const RE::NiPoint3& a_handDirection, const RE::NiPoint3& a_previousAnchorWorld,
-            const RE::NiPoint3& a_previousCollarAnchor, float a_scale, bool a_log) const;
+        [[nodiscard]] Yank EvaluateYank(const State& a_state, const Context& a_context, const RE::NiPoint3& a_handMotion, const RE::NiPoint3& a_handDirection,
+            const RE::NiPoint3& a_previousAnchorWorld, float a_scale, bool a_log) const;
 
         // True when the leashed player is now steered by the movement cap, so the caller
         // must leave direct locomotion alone.

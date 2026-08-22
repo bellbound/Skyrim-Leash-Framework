@@ -50,6 +50,12 @@ namespace LeashFramework::Recovery {
             float sustainSpeed{};
             float sustainRadius{};
             float sustainTime{};
+            // What each channel managed to put into the body, summed over its frames.
+            float yankDelivered{};
+            float sustainDelivered{};
+            std::uint32_t yankFrames{};
+            std::uint32_t sustainFrames{};
+            RE::FormID yankFormID{};
             // Holds off our own get-up request so a yanked actor stays down a moment.
             float yankDownTime{};
         };

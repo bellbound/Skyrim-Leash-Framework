@@ -96,14 +96,17 @@ namespace LeashFramework::Recovery {
         // for a yank, where it just slides. A positive radius instead lands a point impulse
         // at a_point, falling off with distance from it, so the collar takes the tug and
         // turns with it and the rest follows on its constraints.
-        void PushRagdoll(RE::Actor& a_actor, RE::NiPoint3 a_direction, float a_speed, float a_deltaTime, const RE::NiPoint3& a_point = {}, float a_radius = 0.0F) {
+        // Returns the mass-weighted mean speed change it managed to apply, in game units
+        // per second. Zero means the drive asked for nothing the body was not already
+        // doing, which is the interesting case for the weaker of two overlapping pushes.
+        float PushRagdoll(RE::Actor& a_actor, RE::NiPoint3 a_direction, float a_speed, float a_deltaTime, const RE::NiPoint3& a_point = {}, float a_radius = 0.0F) {
             if (a_direction.Unitize() <= 0.001F || !std::isfinite(a_speed) || a_speed <= 0.0F) {
-                return;
+                return 0.0F;
             }
 
             auto snapshot = CaptureRagdoll(a_actor);
             if (!snapshot.world || snapshot.bodies.empty()) {
-                return;
+                return 0.0F;
             }
 
             const auto worldScale = RE::bhkWorld::GetWorldScale();
@@ -116,8 +119,11 @@ namespace LeashFramework::Recovery {
             RE::BSWriteLockGuard worldLock{snapshot.world->worldLock};
             auto* havokWorld = snapshot.world->GetWorld1();
             if (!havokWorld) {
-                return;
+                return 0.0F;
             }
+
+            auto deliveredMass = 0.0F;
+            auto deliveredImpulse = 0.0F;
 
             for (const auto& bodyPointer : snapshot.bodies) {
                 auto* body = bodyPointer.get();
@@ -144,6 +150,8 @@ namespace LeashFramework::Recovery {
                 if (velocityChange <= 0.0F) {
                     continue;
                 }
+                deliveredMass += mass;
+                deliveredImpulse += velocityChange * mass;
                 const RE::hkVector4 impulse{direction.x * velocityChange * mass, direction.y * velocityChange * mass, direction.z * velocityChange * mass, 0.0F};
                 if (radiusSquared > 0.0F) {
                     body->motion.ApplyPointImpulse(impulse, havokPoint);
@@ -151,6 +159,8 @@ namespace LeashFramework::Recovery {
                     body->ApplyLinearImpulse(impulse);
                 }
             }
+
+            return deliveredMass > 0.0F ? deliveredImpulse / deliveredMass / worldScale : 0.0F;
         }
 
         void PullRagdoll(RE::Actor& a_actor, const RE::NiPoint3& a_collarAnchor, const RE::NiPoint3& a_holderAnchor, float a_maxLength, float a_deltaTime) {
@@ -201,7 +211,13 @@ namespace LeashFramework::Recovery {
         const auto yankImpulseActive = a_state.yankImpulseTime > 0.0F;
         if (yankImpulseActive) {
             a_state.yankImpulseTime = std::max(a_state.yankImpulseTime - a_deltaTime, 0.0F);
-            PushRagdoll(a_actor, a_state.yankDirection, a_state.yankSpeed, a_deltaTime, a_collarAnchor, a_state.yankImpulseRadius);
+            a_state.yankDelivered += PushRagdoll(a_actor, a_state.yankDirection, a_state.yankSpeed, a_deltaTime, a_collarAnchor, a_state.yankImpulseRadius);
+            ++a_state.yankFrames;
+            if (a_state.yankImpulseTime <= 0.0F) {
+                SKSE::log::info("Yank hit on {:08X} delivered {:.0f} u/s over {} frames, asking for {:.0f}", a_state.yankFormID, a_state.yankDelivered, a_state.yankFrames, a_state.yankSpeed);
+                a_state.yankDelivered = 0.0F;
+                a_state.yankFrames = 0;
+            }
         }
 
         // Its own push along its own axis. Each drive only ever raises speed along the
@@ -210,7 +226,13 @@ namespace LeashFramework::Recovery {
         // the initial impulse is still carrying them that way.
         if (a_state.sustainTime > 0.0F) {
             a_state.sustainTime = std::max(a_state.sustainTime - a_deltaTime, 0.0F);
-            PushRagdoll(a_actor, a_state.sustainDirection, a_state.sustainSpeed, a_deltaTime, a_collarAnchor, a_state.sustainRadius);
+            a_state.sustainDelivered += PushRagdoll(a_actor, a_state.sustainDirection, a_state.sustainSpeed, a_deltaTime, a_collarAnchor, a_state.sustainRadius);
+            ++a_state.sustainFrames;
+            if (a_state.sustainTime <= 0.0F) {
+                SKSE::log::info("Yank drag on {:08X} delivered {:.0f} u/s over {} frames, asking for {:.0f}", a_state.yankFormID, a_state.sustainDelivered, a_state.sustainFrames, a_state.sustainSpeed);
+                a_state.sustainDelivered = 0.0F;
+                a_state.sustainFrames = 0;
+            }
         }
 
         const auto distance = a_collarAnchor.GetDistance(a_anchor);
@@ -382,6 +404,9 @@ namespace LeashFramework::Recovery {
         }
         a_state.yankDirection = a_direction;
         a_state.yankSpeed = a_speed;
+        a_state.yankFormID = a_actor.GetFormID();
+        a_state.yankDelivered = 0.0F;
+        a_state.yankFrames = 0;
         a_state.yankImpulseTime = kYankImpulseDuration;
         a_state.yankImpulseRadius = a_radius;
         a_state.yankDownTime = kYankGetUpDelay;

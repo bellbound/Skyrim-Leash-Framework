@@ -47,7 +47,8 @@ namespace LeashFramework::VR {
             return false;
         }
 
-        void PushSpeedSample(VRLeashController::State& a_state, float a_speed, const RE::NiPoint3& a_collarMotion, float a_deltaTime) {
+        void PushSpeedSample(VRLeashController::State& a_state, float a_speed, const RE::NiPoint3& a_handMotion, const RE::NiPoint3& a_collarMotion, float a_deltaTime) {
+            a_state.handMotion[a_state.historyIndex] = a_handMotion;
             a_state.speedHistory[a_state.historyIndex] = a_speed;
             a_state.frameTimes[a_state.historyIndex] = a_deltaTime;
             a_state.collarMotion[a_state.historyIndex] = a_collarMotion;
@@ -84,6 +85,10 @@ namespace LeashFramework::VR {
             float trough{};
             float deviation{};  // rms spread about the mean: how far a frame typically sits from it
             float chop{};       // mean change between neighbouring frames: noise rather than motion
+            // Displacement over the window divided by the real time it spanned. This is
+            // the honest velocity, and the one the deduction uses: a mean of per-frame
+            // speeds would weight a short frame the same as a long one.
+            float velocity{};
             float window{};
             std::size_t frames{};
         };
@@ -99,13 +104,16 @@ namespace LeashFramework::VR {
             }
             constexpr auto kHistory = VRLeashController::kSpeedHistory;
             std::array<float, kHistory> samples{};
+            auto displacement = 0.0F;
             auto index = (a_state.historyIndex + kHistory - 1) % kHistory;
             for (std::size_t step = 0; step < a_state.historyCount; ++step) {
                 const auto frameTime = a_state.frameTimes[index];
                 if (frameTime <= 0.0F) {
                     break;
                 }
-                samples[track.frames++] = a_state.collarMotion[index].Dot(a_axis) / frameTime;
+                const auto projected = a_state.collarMotion[index].Dot(a_axis);
+                samples[track.frames++] = projected / frameTime;
+                displacement += projected;
                 track.window += frameTime;
                 index = (index + kHistory - 1) % kHistory;
                 if (track.window >= a_window) {
@@ -129,6 +137,7 @@ namespace LeashFramework::VR {
                 }
             }
             track.mean = total / static_cast<float>(track.frames);
+            track.velocity = track.window > 0.0F ? displacement / track.window : 0.0F;
             auto squared = 0.0F;
             for (std::size_t i = 0; i < track.frames; ++i) {
                 const auto difference = samples[i] - track.mean;
@@ -139,6 +148,32 @@ namespace LeashFramework::VR {
                 track.chop /= static_cast<float>(track.frames - 1);
             }
             return track;
+        }
+
+        // What the hand speed would read if it were taken over real time rather than one
+        // frame. Logged next to the raw figure so the thresholds can be moved onto it
+        // without guessing at the factor.
+        [[nodiscard]] float MeanHandSpeed(const VRLeashController::State& a_state, float a_window) {
+            if (a_state.historyCount == 0) {
+                return 0.0F;
+            }
+            constexpr auto kHistory = VRLeashController::kSpeedHistory;
+            RE::NiPoint3 displacement;
+            auto elapsed = 0.0F;
+            auto index = (a_state.historyIndex + kHistory - 1) % kHistory;
+            for (std::size_t step = 0; step < a_state.historyCount; ++step) {
+                const auto frameTime = a_state.frameTimes[index];
+                if (frameTime <= 0.0F) {
+                    break;
+                }
+                displacement += a_state.handMotion[index];
+                elapsed += frameTime;
+                index = (index + kHistory - 1) % kHistory;
+                if (elapsed >= a_window) {
+                    break;
+                }
+            }
+            return elapsed > 0.0F ? displacement.Length() / elapsed : 0.0F;
         }
 
         [[nodiscard]] bool CanHold(const RE::Actor& a_actor) {
@@ -198,6 +233,7 @@ namespace LeashFramework::VR {
         a_settings.yankMinimumImpulse = std::isfinite(a_settings.yankMinimumImpulse) ? std::max(a_settings.yankMinimumImpulse, 0.0F) : defaults.yankMinimumImpulse;
         a_settings.yankSustainScale = std::isfinite(a_settings.yankSustainScale) ? std::max(a_settings.yankSustainScale, 0.0F) : defaults.yankSustainScale;
         a_settings.yankSustainSpeed = std::isfinite(a_settings.yankSustainSpeed) ? std::max(a_settings.yankSustainSpeed, 0.0F) : defaults.yankSustainSpeed;
+        a_settings.yankCollarWindow = std::isfinite(a_settings.yankCollarWindow) ? std::clamp(a_settings.yankCollarWindow, 0.0F, 0.3F) : defaults.yankCollarWindow;
         a_settings.yankDownLift = std::isfinite(a_settings.yankDownLift) ? std::max(a_settings.yankDownLift, 0.0F) : defaults.yankDownLift;
         a_settings.yankGetUpBoost = std::isfinite(a_settings.yankGetUpBoost) ? std::max(a_settings.yankGetUpBoost, 0.0F) : defaults.yankGetUpBoost;
         a_settings.yankAlignment = std::isfinite(a_settings.yankAlignment) ? std::clamp(a_settings.yankAlignment, 0.0F, 1.0F) : defaults.yankAlignment;
@@ -248,7 +284,7 @@ namespace LeashFramework::VR {
         const auto speed = travelled / a_context.deltaTime;
         // Sampled before any of the gates, so the run-up to a yank is on record even for
         // the frames that were too slow to count towards one.
-        PushSpeedSample(a_state, speed, a_context.collarAnchor - previousCollarAnchor, a_context.deltaTime);
+        PushSpeedSample(a_state, speed, handMotion, a_context.collarAnchor - previousCollarAnchor, a_context.deltaTime);
 
         // The hit has landed and the hand is still going, so keep feeding it rather than
         // letting one frame decide the whole pull. Sits inside the cooldown, which is what
@@ -260,7 +296,7 @@ namespace LeashFramework::VR {
             Yank drag{};
             if (speed >= _settings.yankSustainSpeed) {
                 a_state.yankSustainElapsed += a_context.deltaTime;
-                drag = EvaluateYank(a_context, handMotion, handDirection, previousAnchorWorld, previousCollarAnchor, _settings.yankSustainScale, false);
+                drag = EvaluateYank(a_state, a_context, handMotion, handDirection, previousAnchorWorld, _settings.yankSustainScale, false);
             } else {
                 // The hand stopped, so the pull is over whatever is left of the window.
                 a_state.yankSustainTime = 0.0F;
@@ -309,7 +345,7 @@ namespace LeashFramework::VR {
             return {};
         }
 
-        const auto yank = EvaluateYank(a_context, handMotion, handDirection, previousAnchorWorld, previousCollarAnchor, _settings.yankImpulseScale, true);
+        const auto yank = EvaluateYank(a_state, a_context, handMotion, handDirection, previousAnchorWorld, _settings.yankImpulseScale, true);
         if (!yank.triggered) {
             return {};
         }
@@ -322,6 +358,8 @@ namespace LeashFramework::VR {
 
         SKSE::log::info("Yank run-up for {:08X}: speed {:.0f} u/s over {:.0f}ms and {:.1f} units, accel {:.0f} u/s2", a_context.leashed->GetFormID(), speed,
             a_state.yankFastTime * 1000.0F, a_state.yankTravel, AccelerationOver(a_state, kAccelerationWindow));
+        SKSE::log::info("Hand for {:08X}: one frame {:.0f}, over 33ms {:.0f}, over 50ms {:.0f}, over 100ms {:.0f} u/s", a_context.leashed->GetFormID(), speed,
+            MeanHandSpeed(a_state, 0.033F), MeanHandSpeed(a_state, 0.05F), MeanHandSpeed(a_state, 0.1F));
 
         // Nothing smooths the deduction yet. Logged so it can be seen whether the single
         // frame it is taken from is representative of where the collar was actually going,
@@ -341,8 +379,8 @@ namespace LeashFramework::VR {
         return yank;
     }
 
-    VRLeashController::Yank VRLeashController::EvaluateYank(const Context& a_context, const RE::NiPoint3& a_handMotion, const RE::NiPoint3& a_handDirection,
-        const RE::NiPoint3& a_previousAnchorWorld, const RE::NiPoint3& a_previousCollarAnchor, float a_scale, bool a_log) const {
+    VRLeashController::Yank VRLeashController::EvaluateYank(const State& a_state, const Context& a_context, const RE::NiPoint3& a_handMotion, const RE::NiPoint3& a_handDirection,
+        const RE::NiPoint3& a_previousAnchorWorld, float a_scale, bool a_log) const {
         const auto rope = a_context.holderAnchor - a_context.collarAnchor;
 
         auto alignmentRope = rope;
@@ -389,7 +427,7 @@ namespace LeashFramework::VR {
         const auto bodyMotion = worldMotion - a_handMotion;
         const auto handSpeed = a_handMotion.Dot(impulseDirection) / a_context.deltaTime;
         const auto bodySpeed = bodyMotion.Dot(impulseDirection) / a_context.deltaTime;
-        const auto collarSpeed = (a_context.collarAnchor - a_previousCollarAnchor).Dot(impulseDirection) / a_context.deltaTime;
+        const auto collarSpeed = MeasureCollarTrack(a_state, impulseDirection, _settings.yankCollarWindow).velocity;
         const auto bodyContribution = bodySpeed >= 0.0F ? bodySpeed : bodySpeed * _settings.yankOpposingWeight;
         const auto closingSpeed = std::max(handSpeed + bodyContribution - collarSpeed * _settings.yankLeashedWeight, 0.0F);
 
