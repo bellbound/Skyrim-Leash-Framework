@@ -69,6 +69,7 @@ namespace LeashFramework {
         [[nodiscard]] bool ApplyDefinition(LeashDefinition a_definition);
         [[nodiscard]] static bool IsValid(const LeashDefinition& a_definition);
         void RefreshActorFactions(const std::vector<RE::FormID>& a_actorFormIDs);
+        void PublishSnapshot() const;
         void RefreshLoadedActorFactions();
 
         PullController _pullController;

@@ -5,6 +5,7 @@
 #include <type_traits>
 #include <utility>
 
+#include "../API/LeashPublicAPI.h"
 #include "../PCH.h"
 #include "../UI/ModMenu.h"
 #include "../VR/MovementClamp.h"
@@ -576,7 +577,32 @@ namespace LeashFramework {
                a_definition.maxLength >= a_definition.minLength && a_definition.maxLength > 0.0F;
     }
 
+    void LeashManager::PublishSnapshot() const {
+        std::vector<API::LeashRecord> records;
+        records.reserve(_leashes.size());
+        for (const auto& leash : _leashes) {
+            const auto& definition = leash->GetDefinition();
+            std::uint8_t anchorKind = 0;
+            if (std::holds_alternative<ActorBoneAnchor>(definition.anchor)) {
+                anchorKind = 1;
+            } else if (std::holds_alternative<WorldPositionAnchor>(definition.anchor)) {
+                anchorKind = 2;
+            }
+            records.push_back(API::LeashRecord{.holderFormID = definition.holderFormID,
+                .leashedFormID = definition.leashedFormID,
+                .anchorKind = anchorKind,
+                .minLength = definition.minLength,
+                .maxLength = definition.maxLength});
+        }
+        API::Publish(std::move(records));
+    }
+
     void LeashManager::RefreshActorFactions(const std::vector<RE::FormID>& a_actorFormIDs) {
+        // Every path that adds or removes a leash ends here, so this is the one place the
+        // published snapshot has to be refreshed from. Ahead of the faction work, which gives
+        // up early when Leash.esm is missing.
+        PublishSnapshot();
+
         auto* dataHandler = RE::TESDataHandler::GetSingleton();
         auto* leashedFaction = dataHandler->LookupForm<RE::TESFaction>(kLeashedFactionFormID, kPluginName);
         auto* leasherFaction = dataHandler->LookupForm<RE::TESFaction>(kLeasherFactionFormID, kPluginName);
