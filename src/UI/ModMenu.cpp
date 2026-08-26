@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <format>
 #include <glaze/glaze.hpp>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -19,6 +20,8 @@
 #include "../Leash/LeashTeleportController.h"
 #include "../PCH.h"
 #include "../Recovery/ForcedRecoveryController.h"
+#include "../VR/MovementClamp.h"
+#include "../VR/VRLeashController.h"
 #include "DebugOverlay.h"
 
 template <>
@@ -65,6 +68,8 @@ namespace LeashFramework::UI::ModMenu {
         Animation::PullPoseSettings pullPose;
         Recovery::ForcedRecoverySettings recovery;
         LeashTeleportSettings teleport;
+        // Only populated on VR, so flat-screen settings files stay free of VR fields.
+        std::optional<VR::VRLeashSettings> vr;
         DebugSettings debug;
     };
 
@@ -131,6 +136,9 @@ namespace LeashFramework::UI::ModMenu {
             manager.SetPullPoseSettings(settings.pullPose);
             manager.SetRecoverySettings(settings.recovery);
             manager.SetTeleportSettings(settings.teleport);
+            if (settings.vr) {
+                manager.SetVRSettings(*settings.vr);
+            }
             Hooks::FrameHook::SetSettings(settings.frameHook);
             debugSettings = settings.debug;
             if (debugSettings.closedHand != 1 && debugSettings.closedHand != 2) {
@@ -147,6 +155,7 @@ namespace LeashFramework::UI::ModMenu {
                 .pullPose = manager.GetPullPoseSettings(),
                 .recovery = manager.GetRecoverySettings(),
                 .teleport = manager.GetTeleportSettings(),
+                .vr = VR::MovementClamp::IsVR() ? std::optional{manager.GetVRSettings()} : std::nullopt,
                 .debug = debugSettings};
 
             settingsJson.clear();

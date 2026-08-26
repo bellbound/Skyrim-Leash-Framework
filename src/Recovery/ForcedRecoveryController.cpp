@@ -21,6 +21,8 @@ namespace LeashFramework::Recovery {
         constexpr float kPullSpeedPerUnit = 1.5F;
         constexpr float kPullAcceleration = 1800.0F;
         constexpr float kMaximumPhysicsStep = 0.05F;
+        constexpr float kYankImpulseDuration = 0.4F;
+        constexpr float kYankGetUpDelay = 1.0F;
 
         struct RagdollSnapshot {
             RE::NiPointer<RE::bhkWorld> world;
@@ -82,10 +84,12 @@ namespace LeashFramework::Recovery {
             return snapshot;
         }
 
-        void PullRagdoll(RE::Actor& a_actor, const RE::NiPoint3& a_collarAnchor, const RE::NiPoint3& a_holderAnchor, float a_maxLength, float a_deltaTime) {
-            auto direction = a_holderAnchor - a_collarAnchor;
-            const auto distance = direction.Unitize();
-            if (distance <= 0.001F) {
+        // Accelerates the ragdoll towards a_speed along a_direction. A_radius of zero
+        // shoves every body alike; a positive radius lands a point impulse at a_point that
+        // falls off with distance, so the collar takes the tug and the rest follows on its
+        // constraints.
+        void PushRagdoll(RE::Actor& a_actor, RE::NiPoint3 a_direction, float a_speed, float a_deltaTime, const RE::NiPoint3& a_point = {}, float a_radius = 0.0F) {
+            if (a_direction.Unitize() <= 0.001F || !std::isfinite(a_speed) || a_speed <= 0.0F) {
                 return;
             }
 
@@ -95,10 +99,12 @@ namespace LeashFramework::Recovery {
             }
 
             const auto worldScale = RE::bhkWorld::GetWorldScale();
-            const auto excessDistance = std::max(distance - a_maxLength, 0.0F);
-            const auto desiredSpeed = std::clamp(kMinimumPullSpeed + excessDistance * kPullSpeedPerUnit, kMinimumPullSpeed, kMaximumPullSpeed) * worldScale;
+            const auto direction = a_direction;
+            const auto desiredSpeed = a_speed * worldScale;
             const auto maximumVelocityChange = kPullAcceleration * worldScale * std::min(a_deltaTime, kMaximumPhysicsStep);
             const RE::hkVector4 havokDirection{direction};
+            const RE::hkVector4 havokPoint{a_point * worldScale};
+            const auto radiusSquared = a_radius * worldScale * a_radius * worldScale;
             RE::BSWriteLockGuard worldLock{snapshot.world->worldLock};
             auto* havokWorld = snapshot.world->GetWorld1();
             if (!havokWorld) {
@@ -119,13 +125,35 @@ namespace LeashFramework::Recovery {
                     continue;
                 }
 
+                auto reach = 1.0F;
+                if (radiusSquared > 0.0F) {
+                    const auto distance = havokPoint.GetDistance3(body->motion.motionState.transform.translation);
+                    reach = radiusSquared / (radiusSquared + distance * distance);
+                }
+
                 const auto speedTowardHolder = body->motion.linearVelocity.Dot3(havokDirection);
-                const auto velocityChange = std::clamp(desiredSpeed - speedTowardHolder, 0.0F, maximumVelocityChange);
+                const auto velocityChange = std::clamp(desiredSpeed - speedTowardHolder, 0.0F, maximumVelocityChange) * reach;
                 if (velocityChange <= 0.0F) {
                     continue;
                 }
-                body->ApplyLinearImpulse(RE::hkVector4{direction.x * velocityChange * mass, direction.y * velocityChange * mass, direction.z * velocityChange * mass, 0.0F});
+                const RE::hkVector4 impulse{direction.x * velocityChange * mass, direction.y * velocityChange * mass, direction.z * velocityChange * mass, 0.0F};
+                if (radiusSquared > 0.0F) {
+                    body->motion.ApplyPointImpulse(impulse, havokPoint);
+                } else {
+                    body->ApplyLinearImpulse(impulse);
+                }
             }
+        }
+
+        void PullRagdoll(RE::Actor& a_actor, const RE::NiPoint3& a_collarAnchor, const RE::NiPoint3& a_holderAnchor, float a_maxLength, float a_deltaTime) {
+            const auto direction = a_holderAnchor - a_collarAnchor;
+            const auto distance = direction.Length();
+            if (distance <= 0.001F) {
+                return;
+            }
+
+            const auto excessDistance = std::max(distance - a_maxLength, 0.0F);
+            PushRagdoll(a_actor, direction, std::clamp(kMinimumPullSpeed + excessDistance * kPullSpeedPerUnit, kMinimumPullSpeed, kMaximumPullSpeed), a_deltaTime);
         }
 
         [[nodiscard]] bool RequestRagdoll(RE::Actor& a_actor, const RE::NiPoint3& a_source) {
@@ -140,6 +168,12 @@ namespace LeashFramework::Recovery {
         [[nodiscard]] bool RequestGetUp(RE::Actor& a_actor) { return RE::SourceActionMap::DoAction(std::addressof(a_actor), RE::DEFAULT_OBJECT::kActionGetUp); }
 
         void QueueGetUpEnd(RE::Actor& a_actor) {
+            // Skipped on VR: no verified address there, and the actor still stands on its
+            // own (kRecoveryTimeout is the backstop).
+            if (REL::Module::IsVR()) {
+                return;
+            }
+
             using GetUpEndHandler = bool (*)(void*, RE::Actor*);
             static REL::Relocation<GetUpEndHandler> getUpEndHandler{REL::VariantID(41799, 42880, 0x722DC0)};
             static_cast<void>(getUpEndHandler(nullptr, std::addressof(a_actor)));
@@ -153,6 +187,13 @@ namespace LeashFramework::Recovery {
 
     bool ForcedRecoveryController::Update(State& a_state, RE::Actor& a_actor, const RE::NiPoint3& a_collarAnchor, const RE::NiPoint3& a_anchor, const RE::NiPoint3& a_source, float a_maxLength, float a_deltaTime) {
         LF_PROFILE_SCOPE("Controller/ForcedRecovery");
+        a_state.yankDownTime = std::max(a_state.yankDownTime - a_deltaTime, 0.0F);
+        const auto yankImpulseActive = a_state.yankImpulseTime > 0.0F;
+        if (yankImpulseActive) {
+            a_state.yankImpulseTime = std::max(a_state.yankImpulseTime - a_deltaTime, 0.0F);
+            PushRagdoll(a_actor, a_state.yankDirection, a_state.yankSpeed, a_deltaTime, a_collarAnchor, a_state.yankImpulseRadius);
+        }
+
         const auto distance = a_collarAnchor.GetDistance(a_anchor);
         const auto formID = a_actor.GetFormID();
         const auto enabled = IsEnabledFor(_settings, a_actor);
@@ -191,7 +232,9 @@ namespace LeashFramework::Recovery {
             return false;
         }
 
-        if (!enabled || actorRestricted || a_actor.IsDead(true)) {
+        // A yank is independent of the ragdoll toggles, so it keeps the state alive while
+        // its impulse lasts.
+        if ((!enabled && !a_state.forced && !yankImpulseActive) || actorRestricted || a_actor.IsDead(true)) {
             if (a_actor.IsDead(true)) {
                 a_state = {};
                 return false;
@@ -205,7 +248,7 @@ namespace LeashFramework::Recovery {
         }
 
         if (a_state.mode == Mode::kRequestingRagdoll) {
-            if (!a_state.ownsRagdoll && distance <= triggerDistance) {
+            if (!a_state.ownsRagdoll && !a_state.forced && distance <= triggerDistance) {
                 if (a_state.requestIssued) {
                     BeginRecovery(a_state);
                     if (!UpdateRecovery(a_state, a_actor, a_deltaTime)) {
@@ -288,8 +331,37 @@ namespace LeashFramework::Recovery {
             return true;
         }
 
-        PullRagdoll(a_actor, a_collarAnchor, a_anchor, a_maxLength, a_deltaTime);
+        // A yank owns the impulse outright while it lasts; the distance-derived pull
+        // would only fight it.
+        if (!yankImpulseActive) {
+            PullRagdoll(a_actor, a_collarAnchor, a_anchor, a_maxLength, a_deltaTime);
+        }
         return true;
+    }
+
+    // A yank stands in for the distance trigger: the actor is inside its leash, so
+    // nothing but the forced flag will get it onto the floor.
+    void ForcedRecoveryController::RequestYank(State& a_state, RE::Actor& a_actor, const RE::NiPoint3& a_direction, float a_speed, float a_radius) {
+        if (!a_state.active) {
+            if (CanBeginRecovery(a_actor)) {
+                a_state = {};
+                a_state.active = true;
+                a_state.forced = true;
+            }
+        } else if (a_actor.AsActorState()->GetKnockState() == RE::KNOCK_STATE_ENUM::kGetUp) {
+            // Halfway up their bones are keyframed and an impulse has nothing to push, so
+            // knock them down again first.
+            a_state.mode = Mode::kRequestingRagdoll;
+            a_state.modeElapsed = 0.0F;
+            a_state.actionRetryDelay = 0.0F;
+            a_state.requestIssued = false;
+            a_state.forced = true;
+        }
+        a_state.yankDirection = a_direction;
+        a_state.yankSpeed = a_speed;
+        a_state.yankImpulseTime = kYankImpulseDuration;
+        a_state.yankImpulseRadius = a_radius;
+        a_state.yankDownTime = kYankGetUpDelay;
     }
 
     bool ForcedRecoveryController::Release(State& a_state) {
@@ -310,6 +382,7 @@ namespace LeashFramework::Recovery {
         a_state.modeElapsed = 0.0F;
         a_state.recoveryElapsed = 0.0F;
         a_state.getUpEndQueued = false;
+        a_state.forced = false;
     }
 
     void ForcedRecoveryController::BeginCooldown(State& a_state) {
@@ -321,6 +394,7 @@ namespace LeashFramework::Recovery {
         a_state.requestIssued = false;
         a_state.knockdownObserved = false;
         a_state.getUpEndQueued = false;
+        a_state.forced = false;
     }
 
     bool ForcedRecoveryController::UpdateRecovery(State& a_state, RE::Actor& a_actor, float a_deltaTime) {
@@ -370,7 +444,8 @@ namespace LeashFramework::Recovery {
                 a_state.getUpEndQueued = true;
                 a_state.actionRetryDelay = kGetUpRetryInterval;
             }
-        } else if (isRagdolled && a_state.actionRetryDelay <= 0.0F) {
+        } else if (isRagdolled && a_state.actionRetryDelay <= 0.0F && a_state.yankDownTime <= 0.0F) {
+            // A yanked actor is left on the floor a moment before being asked up.
             static_cast<void>(RequestGetUp(a_actor));
             a_state.actionRetryDelay = kGetUpRetryInterval;
         }

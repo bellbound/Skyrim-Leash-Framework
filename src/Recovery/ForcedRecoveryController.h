@@ -36,9 +36,20 @@ namespace LeashFramework::Recovery {
             bool requestIssued{};
             bool knockdownObserved{};
             bool getUpEndQueued{};
+            // Set by a leash yank, which ragdolls regardless of distance or the toggles.
+            bool forced{};
+            // While the impulse time lasts, a VR yank drives the ragdoll instead of the
+            // distance-derived pull: the player's hand direction, at the player's hand speed.
+            RE::NiPoint3 yankDirection;
+            float yankSpeed{};
+            float yankImpulseTime{};
+            float yankImpulseRadius{};
+            // Holds off our own get-up request so a yanked actor stays down a moment.
+            float yankDownTime{};
         };
 
         [[nodiscard]] bool Update(State& a_state, RE::Actor& a_actor, const RE::NiPoint3& a_collarAnchor, const RE::NiPoint3& a_anchor, const RE::NiPoint3& a_source, float a_maxLength, float a_deltaTime);
+        void RequestYank(State& a_state, RE::Actor& a_actor, const RE::NiPoint3& a_direction, float a_speed, float a_radius);
         bool Release(State& a_state);
         void BeginRecovery(State& a_state);
         void BeginCooldown(State& a_state);
